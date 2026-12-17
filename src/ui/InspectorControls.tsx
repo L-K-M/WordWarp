@@ -32,7 +32,7 @@ export function InspectorStackCard({
   const bodyId = useId();
   return (
     <li className={`inspector-stack-card${enabled ? '' : ' is-disabled'}`}>
-      <div className="inspector-stack-header">
+      <div className="inspector-stack-header wh-controls">
         <input
           type="checkbox"
           checked={enabled}
