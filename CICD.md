@@ -88,9 +88,10 @@ for the production health check, prune dangling images, and print final Compose 
   the immutable full-version `ghcr.io/l-k-m/wordwarp` image for `linux/amd64` and `linux/arm64` after
   checking the notices in a locally loaded build, then creates the GitHub Release. Release runs are
   globally serialized and never cancelled.
-- Native files remain CI downloads. This workflow does not attach them to GitHub Releases. The
-  [native publication proposal](native/RELEASE-PROPOSAL.md) specifies same-run artifact verification,
-  versioned names and signing labels for a future, separately authorized change.
+- The publisher attaches the native packages of the same CI run (`.deb`, `.rpm`, `.flatpak`, Mac zips
+  and debug-signed APK) with their checksums. The
+  [native publication proposal](native/RELEASE-PROPOSAL.md) lists what it does not do yet: versioned
+  names and signing labels.
 
 On macOS, use `scripts/release.sh X.Y.Z --push`; do not create release tags manually. The shared
 engine uses BSD `sed`, so the wrapper refuses mutating release commands on GNU/Linux before changing

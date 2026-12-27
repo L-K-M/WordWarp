@@ -115,13 +115,12 @@ scripts/release.sh 0.2.0 --push
 The helper updates `package.json`, `package-lock.json`, and this README marker together, commits the
 bump, and creates `v0.2.0`. The tag workflow independently verifies the versions and `main` history,
 re-runs CI, publishes a portable `.tar.gz` plus SHA-256 checksum, publishes the GHCR image, and
-creates the GitHub Release. Do not create release tags by hand.
+creates the GitHub Release with the native packages from that CI run attached. Do not create release
+tags by hand.
 
-Native packages are currently downloadable CI artifacts, retained for 14 days;
-the release workflow does not attach them to GitHub Releases. Mac builds are
-ad-hoc signed and Android builds are debug signed. The separate
-[native publication proposal](./native/RELEASE-PROPOSAL.md) describes a future
-change that requires authorization.
+Mac builds are ad-hoc signed and not notarized. Android builds are signed with a debug key that can
+differ between releases, so a newer APK may only install after removing the older app. Save your
+documents first.
 
 The shared release engine currently requires BSD `sed`; the WordWarp wrapper refuses release mutation
 on GNU/Linux before changing files. `scripts/release.sh --check` remains portable.
