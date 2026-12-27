@@ -37,7 +37,7 @@ rm -rf "$STAGE" artifacts/flatpak/build artifacts/flatpak/repo
 mkdir -p "$STAGE/bin" "$STAGE/share/wordwarp" \
   "$STAGE/share/applications" \
   "$STAGE/share/icons/hicolor/512x512/apps" \
-  "$STAGE/share/mime/packages" "$STAGE/share/doc/wordwarp"
+  "$STAGE/share/mime/packages" "$STAGE/share/doc/wordwarp" "$STAGE/share/metainfo"
 
 # /app prefix inside the sandbox; the launcher resolves the shell next to it.
 printf '%s\n' '#!/bin/sh' 'exec python3 /app/share/wordwarp/wordwarp.py "$@"' \
@@ -50,6 +50,10 @@ test -s "$STAGE/share/wordwarp/web/licenses/index.html" ||
   { echo "The staged web bundle lacks licenses/index.html" >&2; exit 1; }
 cp native/linux/ch.lkmc.wordwarp.WordWarp.desktop "$STAGE/share/applications/"
 cp native/linux/wordwarp.xml "$STAGE/share/mime/packages/"
+# Software centers and `flatpak list` read the version from here.
+sed -e "s|@VERSION@|$VERSION|" -e "s|@DATE@|$(date -u +%F)|" \
+  native/linux/ch.lkmc.wordwarp.WordWarp.metainfo.xml \
+  > "$STAGE/share/metainfo/ch.lkmc.wordwarp.WordWarp.metainfo.xml"
 # flatpak-builder's icon validation needs a raster (the SVG loader may not be
 # present on the runner); render the source SVG at 512px.
 if command -v rsvg-convert >/dev/null; then
