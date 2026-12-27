@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- An `.rpm` for Fedora and openSUSE, repacked from the Ubuntu package.
+
 ## [0.1.0] - 2026-09-29
 
 ### Added

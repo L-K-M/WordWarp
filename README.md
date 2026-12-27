@@ -61,7 +61,8 @@ Native packaging commands are `npm run build:macos`, `npm run build:android`,
 `npm run build:linux`, and `npm run build:flatpak`. They create Mac app archives,
 an Android debug APK, an Ubuntu 24.04 `.deb`, and a GNOME-runtime `.flatpak`
 bundle under `artifacts/native/` (`scripts/build-linux.sh --flatpak` builds both
-Linux packages in one go). Each platform has its own SDK/runtime
+Linux packages in one go). `scripts/build-rpm.sh <file.deb>` repacks the `.deb` as an
+`.rpm` for Fedora and openSUSE. Each platform has its own SDK/runtime
 requirements, described in the native build instructions. CI builds all
 targets, including Apple silicon and Intel Mac variants, with downloadable checksums.
 

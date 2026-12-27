@@ -28,6 +28,9 @@ checkout credentials.
   The self-test covers native editing,
   compact stack headers, document save/open and recovery, and PNG/APNG/GIF export. Software-rendering
   environment variables apply only to this headless test. The package is checksummed afterward.
+- `native-rpm` repacks that `.deb` with `scripts/build-rpm.sh` and `rpm/wordwarp.spec`, installs the
+  `.rpm` in clean Fedora and openSUSE Tumbleweed containers (`scripts/test-rpm.sh`), and loads the
+  GTK, libadwaita, WebKitGTK and cairo bindings the editor imports. A tag release attaches it.
 - `container` builds and starts Compose, verifies SPA fallback, manifest media type, and service-worker
   cache headers, then always tears the service down.
 - Diagnostic build/report/screenshot uploads use `continue-on-error`; missing diagnostic storage does

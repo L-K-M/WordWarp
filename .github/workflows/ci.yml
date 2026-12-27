@@ -311,6 +311,57 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The same package for Fedora and openSUSE. It installs in clean containers of
+  # both and loads the libraries the editor imports.
+  native-rpm:
+    name: Fedora and openSUSE package
+    needs: native-linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download verified Ubuntu package
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: wordwarp-native-linux-${{ github.sha }}-${{ github.run_attempt }}
+          path: deb
+
+      - name: Repack it
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y rpm
+          scripts/build-rpm.sh deb/WordWarp-linux-all.deb rpm-out
+          mkdir -p artifacts/native
+          mv rpm-out/wordwarp-*.noarch.rpm artifacts/native/WordWarp-linux.noarch.rpm
+
+      - name: Install it on Fedora and openSUSE
+        run: |
+          scripts/test-rpm.sh artifacts/native/WordWarp-linux.noarch.rpm python3 -c 'if True:
+            import gi
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Adw", "1")
+            gi.require_version("WebKit", "6.0")
+            gi.require_foreign("cairo")
+            from gi.repository import Adw, Gtk, WebKit
+          '
+
+      - name: Checksum verified package
+        working-directory: artifacts/native
+        run: sha256sum WordWarp-linux.noarch.rpm > WordWarp-linux.noarch.rpm.sha256
+
+      - name: Upload verified package
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: wordwarp-native-rpm-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            artifacts/native/WordWarp-linux.noarch.rpm
+            artifacts/native/WordWarp-linux.noarch.rpm.sha256
+          if-no-files-found: error
+          retention-days: 14
+
   native-flatpak:
     name: Linux Flatpak bundle
     runs-on: ubuntu-24.04
