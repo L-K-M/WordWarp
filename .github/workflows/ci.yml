@@ -408,7 +408,7 @@ jobs:
       - name: Install Flatpak tooling
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y flatpak flatpak-builder elfutils librsvg2-bin
+          sudo apt-get install --no-install-recommends -y flatpak flatpak-builder elfutils librsvg2-bin xvfb xauth xdotool dbus
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true   # absent on kernels without the knob
 
       - name: Build Flatpak bundle
@@ -423,6 +423,9 @@ jobs:
           for FILE in licenses/index.html licenses/npm-notices.txt licenses/manifest.json fonts/SOURCES.json; do
             test -s "artifacts/flatpak/build/files/share/wordwarp/web/$FILE"
           done
+
+      - name: Start the Flatpak
+        run: scripts/test-flatpak.sh artifacts/native/WordWarp-linux.flatpak ch.lkmc.wordwarp.WordWarp
 
       - name: Checksum Flatpak bundle
         working-directory: artifacts/native

@@ -31,6 +31,8 @@ checkout credentials.
 - `native-rpm` repacks that `.deb` with `scripts/build-rpm.sh` and `rpm/wordwarp.spec`, installs the
   `.rpm` in clean Fedora and openSUSE Tumbleweed containers (`scripts/test-rpm.sh`), and loads the
   GTK, libadwaita, WebKitGTK and cairo bindings the editor imports. A tag release attaches it.
+- `native-flatpak` builds the Flatpak bundle, checks its license notices, and starts it on a virtual
+  screen (`scripts/test-flatpak.sh`). A tag release attaches it.
 - `container` builds and starts Compose, verifies SPA fallback, manifest media type, service-worker
   cache headers, the served license notices, and the image's base-package notices, then always tears
   the service down.
