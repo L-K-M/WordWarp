@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Point, WarpSpec } from '../../model/types';
-import { isIdentityWarp, outsetTriangle } from './warp';
+import { getWarpedBounds, isIdentityWarp, outsetTriangle } from './warp';
 
 const presetWarp = (preset: WarpSpec['preset'], bend: number): WarpSpec => ({
   kind: 'preset',
@@ -120,5 +120,23 @@ describe('identity warps', () => {
     expect(isIdentityWarp(presetWarp('textArchUp', 0.9))).toBe(false);
     expect(isIdentityWarp({ ...presetWarp('textPlain', 0), distortH: 0.4 })).toBe(false);
     expect(isIdentityWarp({ ...presetWarp('textNoShape', 0), distortV: 0.4 })).toBe(false);
+  });
+});
+
+describe('mesh bounds', () => {
+  it('includes displaced vertices between the usual warp samples', () => {
+    const cols = 5;
+    const rows = 7;
+    const points: number[] = [];
+    for (let row = 0; row <= rows; row += 1) {
+      for (let col = 0; col <= cols; col += 1) points.push(col / cols, row / rows);
+    }
+    points[3] = -0.5; // Pull the top edge up at u = 1/5.
+    points[(cols + 1) * 2] = -0.25; // Pull the left edge out at v = 1/7.
+    const warp: WarpSpec = { ...presetWarp(undefined, 0), kind: 'mesh', mesh: { cols, rows, points } };
+
+    expect(getWarpedBounds({ x: 10, y: 20, width: 200, height: 80 }, warp)).toEqual({
+      x: -40, y: -20, width: 250, height: 120,
+    });
   });
 });

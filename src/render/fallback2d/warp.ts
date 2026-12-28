@@ -71,10 +71,15 @@ export function isIdentityWarp(warp: WarpSpec): boolean {
 
 export function getWarpedBounds(bounds: Bounds, warp: WarpSpec): Bounds {
   if (warp.kind === 'none') return bounds;
+  // Each bilinear mesh cell stays inside the bounds of its four vertices.
+  // Sample those vertices directly so a displaced point cannot fall between samples.
+  const mesh = warp.kind === 'mesh' ? warp.mesh : undefined;
+  const columns = mesh?.cols ?? 24;
+  const rows = mesh?.rows ?? 12;
   const points: Point[] = [];
-  for (let row = 0; row <= 12; row += 1) {
-    for (let column = 0; column <= 24; column += 1) {
-      points.push(toLocal(mapWarpPoint(column / 24, row / 12, warp), bounds));
+  for (let row = 0; row <= rows; row += 1) {
+    for (let column = 0; column <= columns; column += 1) {
+      points.push(toLocal(mapWarpPoint(column / columns, row / rows, warp), bounds));
     }
   }
   return boundsFromPoints(points.filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y)));
