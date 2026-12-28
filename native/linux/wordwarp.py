@@ -1016,9 +1016,15 @@ class Studio(Adw.ApplicationWindow):
         paintable = Gtk.WidgetPaintable.new(self)
         snapshot = Gtk.Snapshot.new()
         paintable.snapshot(snapshot, self.get_width(), self.get_height())
-        texture = self.get_renderer().render_texture(snapshot.to_node(), None)
+        node = snapshot.to_node()
+        if node is None:
+            # WebKit may have acknowledged the revision before GTK paints its first frame.
+            # Let the next self-test tick retry under the existing overall timeout.
+            return False
+        texture = self.get_renderer().render_texture(node, None)
         if not texture.save_to_png(str(self.test_path) + "-" + name + ".png"):
             raise AssertionError("Could not save native UI evidence")
+        return True
 
     def self_test(self):
         try:
@@ -1067,7 +1073,8 @@ class Studio(Adw.ApplicationWindow):
                 assert not body.get_visible(), "New effect should be collapsed"
                 assert header.get_height() > 0, "Header must be laid out"
                 assert frame.get_height() <= header.get_height() + header.get_margin_top() + header.get_margin_bottom() + 4, "Collapsed card reserves body space"
-                self.capture_test_view("effects-collapsed")
+                if not self.capture_test_view("effects-collapsed"):
+                    return True
                 disclosure.emit("clicked")
                 assert body.get_visible()
                 header.get_first_child().set_active(False)
@@ -1076,7 +1083,8 @@ class Studio(Adw.ApplicationWindow):
                     return True
                 _frame, header, body, _disclosure = self.cards[self.test_effect]
                 assert body.get_visible(), "Enabling must not change disclosure"
-                self.capture_test_view("effects-expanded")
+                if not self.capture_test_view("effects-expanded"):
+                    return True
                 header.get_first_child().set_active(True)
                 self.dispatch("animation", action="add", kind="pulse")
             elif stage == 9:
@@ -1091,7 +1099,8 @@ class Studio(Adw.ApplicationWindow):
                     return True
                 track = self.state["document"]["elements"][0]["animations"][0]
                 assert not self.cards[track["id"]][2].get_visible()
-                self.capture_test_view("motion-collapsed")
+                if not self.capture_test_view("motion-collapsed"):
+                    return True
                 self.test_snapshot = deepcopy(self.state["document"])
                 self.save_to(Path(str(self.test_path) + ".wordwarp"))
             elif stage == 11:
