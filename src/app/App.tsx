@@ -17,7 +17,7 @@ import {
 } from '../model/types';
 import { parseDocument } from '../model/schema';
 import { applyInspectorAction, applyInspectorValue, buildInspector, createNativeAnimation, nativeAnimationKinds, type InspectorValue } from '../native/inspector';
-import { InspectorFields, InspectorSectionControls, InspectorStackCard } from '../ui/InspectorControls';
+import { InspectorFields, InspectorNumberInput, InspectorSectionControls, InspectorStackCard } from '../ui/InspectorControls';
 import { stampAspect, stampOutline } from '../geometry/stamps';
 import { rgbaToCss } from '../render/color';
 import brandLogo from '../assets/brand/wordwarp-logo.png';
@@ -1173,17 +1173,17 @@ export function App() {
                 <div className="field-row">
                   <label>
                     <span>Size</span>
-                    <input
+                    <InspectorNumberInput
+                      key={selectedText.id}
                       className="jelly-field"
-                      type="number"
-                      min="8"
-                      max="600"
+                      min={8}
+                      max={600}
+                      step={1}
                       value={selectedText.layout.size}
-                      onChange={(event) => {
-                        const size = Number(event.target.value);
+                      onChange={(size) => {
                         updateDocument('Change text size', (draft) => {
                           const element = draft.elements.find((item) => item.id === selectedText.id);
-                          if (element?.type === 'text' && Number.isFinite(size)) element.layout.size = size;
+                          if (element?.type === 'text') element.layout.size = size;
                         }, `size:${selectedText.id}`);
                       }}
                     />
