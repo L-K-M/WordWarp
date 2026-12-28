@@ -1,4 +1,4 @@
-# WordWarp for Ubuntu
+# WordWarp for Linux
 
 A GTK4/libadwaita desktop editor using the same document and bundled canvas engine
 as the macOS and Android apps. Requires Ubuntu 24.04 or newer with WebKitGTK 6.0.
@@ -15,6 +15,19 @@ wordwarp
 The package builder uses Python's standard library and works on macOS and Linux.
 Use `scripts/build-linux.sh --skip-web` to package an already verified native bundle.
 Uninstall using `sudo apt remove wordwarp`; user documents and recovery data remain.
+
+On Fedora and openSUSE, repack the `.deb` as an `.rpm` (needs `dpkg-deb` and `rpmbuild`)
+or take `WordWarp-linux.noarch.rpm` from a release:
+
+```sh
+scripts/build-rpm.sh artifacts/native/WordWarp-linux-all.deb
+sudo dnf install ./WordWarp-linux.noarch.rpm                           # Fedora
+sudo zypper install --allow-unsigned-rpm ./WordWarp-linux.noarch.rpm   # openSUSE
+```
+
+`rpm/wordwarp.spec` holds its dependencies and file list. A dependency or file added to
+`build_deb.py` belongs there too; `scripts/test-rpm.sh` installs the result in clean
+containers of both distributions (needs Docker).
 
 The Document menu's **Licenses…** item opens the bundled offline notice index in
 your system browser. The package includes the original-work dedication and its

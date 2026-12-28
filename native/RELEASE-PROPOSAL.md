@@ -1,7 +1,8 @@
 # Native release publication proposal
 
-This is a proposal for a future workflow change. It does not enable publication,
-create a tag, or run a release.
+Status: `release.yml` attaches the native packages and their checksums since
+5934067. The versioned names, signing labels and strict file count below are not
+implemented, and "Current behavior" describes the state before that change.
 
 ## Current behavior
 

@@ -128,11 +128,9 @@ are separate from `scripts/check.sh` because they require their platform toolcha
 Ubuntu also runs `python3 native/linux/test_recovery.py` to check acknowledgement
 ordering, reload persistence and Discard behavior without requiring a display.
 
-The existing release workflow gates on these builds but publishes only its existing
-web/container deliverables. Native release attachments are described in the
-[publication proposal](RELEASE-PROPOSAL.md) and are not enabled. Mac builds are not
-notarized; CI Android debug keys may differ between runs, requiring an uninstall
-before a later APK can be installed. Save documents before removing an app.
+The release workflow gates on these builds and attaches them to the GitHub Release.
+Mac builds are not notarized; CI Android debug keys may differ between runs, requiring
+an uninstall before a later APK can be installed. Save documents before removing an app.
 
 `dist-native/`, native build outputs, Gradle caches, and `artifacts/` are ignored.
 The bridge contract is in [shared/BRIDGE.md](shared/BRIDGE.md).

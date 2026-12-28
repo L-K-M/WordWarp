@@ -61,7 +61,8 @@ Native packaging commands are `npm run build:macos`, `npm run build:android`,
 `npm run build:linux`, and `npm run build:flatpak`. They create Mac app archives,
 an Android debug APK, an Ubuntu 24.04 `.deb`, and a GNOME-runtime `.flatpak`
 bundle under `artifacts/native/` (`scripts/build-linux.sh --flatpak` builds both
-Linux packages in one go). Each platform has its own SDK/runtime
+Linux packages in one go). `scripts/build-rpm.sh <file.deb>` repacks the `.deb` as an
+`.rpm` for Fedora and openSUSE. Each platform has its own SDK/runtime
 requirements, described in the native build instructions. CI builds all
 targets, including Apple silicon and Intel Mac variants, with downloadable checksums.
 
@@ -114,13 +115,12 @@ scripts/release.sh 0.2.0 --push
 The helper updates `package.json`, `package-lock.json`, and this README marker together, commits the
 bump, and creates `v0.2.0`. The tag workflow independently verifies the versions and `main` history,
 re-runs CI, publishes a portable `.tar.gz` plus SHA-256 checksum, publishes the GHCR image, and
-creates the GitHub Release. Do not create release tags by hand.
+creates the GitHub Release with the native packages from that CI run attached. Do not create release
+tags by hand.
 
-Native packages are currently downloadable CI artifacts, retained for 14 days;
-the release workflow does not attach them to GitHub Releases. Mac builds are
-ad-hoc signed and Android builds are debug signed. The separate
-[native publication proposal](./native/RELEASE-PROPOSAL.md) describes a future
-change that requires authorization.
+Mac builds are ad-hoc signed and not notarized. Android builds are signed with a debug key that can
+differ between releases, so a newer APK may only install after removing the older app. Save your
+documents first.
 
 The shared release engine currently requires BSD `sed`; the WordWarp wrapper refuses release mutation
 on GNU/Linux before changing files. `scripts/release.sh --check` remains portable.
@@ -134,3 +134,27 @@ GIF transparency is one-bit and uses ordered dithering. APNG is the recommended 
 soft glows and shadows. Native system fonts use the browser raster path; exact outline-backed
 `keepUpright` warping requires an imported TTF/OTF font. Large exports that require tiling reject
 reflection effects rather than risk clipped or misaligned pixels.
+
+## License
+
+WordWarp's own code and artwork are released under the [Unlicense](LICENSE), with the
+exclusions in [LICENSING.md](LICENSING.md). The builds bundle third-party code and assets
+that keep their own licenses, listed in [THIRD_PARTY.md](THIRD_PARTY.md): the web and
+native apps bundle React and other npm packages, Vite and Rolldown runtime code, and fonts
+under the SIL Open Font License or the Apache License; the web app adds the Workbox service
+worker; the Android app adds AndroidX, Jetpack Compose and Kotlin libraries and Material
+Icons; the Docker image adds nginx and Alpine Linux packages such as BusyBox, musl and
+OpenSSL. Their notices ship inside each artifact:
+
+- Web app, release archive and Docker image: `licenses/index.html` and
+  `licenses/npm-notices.txt` at the site root (linked as Licenses in the editor), with the
+  font licenses in `fonts/`
+- macOS app: `WordWarp.app/Contents/Resources/Web/licenses/` (Help > Licenses…)
+- Linux: `/usr/share/wordwarp/web/licenses/` in the `.deb`, plus
+  `/usr/share/doc/wordwarp/copyright`; `/app/share/wordwarp/web/licenses/` in the Flatpak
+- Android: Licenses in the document menu, read from `assets/licenses/`
+- Docker image: also `/usr/share/doc/wordwarp/OS-Packages.txt`, which lists the nginx and
+  Alpine packages with their licenses, license texts and exact source versions
+
+`native/android/gradle/wrapper/LICENSE` and `NOTICE` are the Gradle wrapper's (Apache-2.0),
+and `public/fonts/` holds the bundled fonts' license texts; neither is WordWarp's.

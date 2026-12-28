@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata for software centers. scripts/build-flatpak.sh fills in
+     the version and the date and adds the file to the Flatpak. -->
+<component type="desktop-application">
+  <id>ch.lkmc.wordwarp.WordWarp</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Unlicense</project_license>
+  <name>WordWarp</name>
+  <summary>Make warped, metallic and dimensional text</summary>
+  <description>
+    <p>
+      WordWarp bends text, gives it depth and covers it in metal,
+      gradients and glows. Arrange several layers, animate them, and
+      export a PNG, an animated PNG or a GIF with a transparent
+      background.
+    </p>
+  </description>
+  <developer id="ch.lkmc">
+    <name>L-K-M</name>
+  </developer>
+  <categories>
+    <category>Graphics</category>
+  </categories>
+  <url type="homepage">https://github.com/L-K-M/WordWarp</url>
+  <url type="bugtracker">https://github.com/L-K-M/WordWarp/issues</url>
+  <launchable type="desktop-id">ch.lkmc.wordwarp.WordWarp.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>
