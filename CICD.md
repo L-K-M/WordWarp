@@ -19,7 +19,7 @@ checkout credentials.
 - `native-macos` builds ad-hoc-signed Apple silicon and Intel apps on `macos-15` and `macos-15-intel`.
   Each job verifies the executable architecture and signature, runs the actual WKWebView self-test
   including an Android-saved document fixture, and checksums the installable app archive.
-- `native-android` uses Java 17, Android SDK 36 and build tools 35.0.0 on Ubuntu 24.04. It builds the
+- `native-android` uses Java 17, Android SDK 37 and build tools 37.0.0 on Ubuntu 24.04. It builds the
   debug APK, runs Android lint, compiles instrumentation tests, verifies the APK signature, and
   checksums the APK. Device/emulator instrumentation execution is a separate local check.
 - `native-linux` builds the architecture-independent `.deb` on Ubuntu 24.04, installs it through

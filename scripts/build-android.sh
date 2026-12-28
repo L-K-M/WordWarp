@@ -15,7 +15,7 @@ if [[ -z "${ANDROID_HOME:-}" && -d "$HOME/Library/Android/sdk" ]]; then
   export ANDROID_HOME="$HOME/Library/Android/sdk"
 fi
 if [[ -z "${ANDROID_HOME:-}" && -z "${ANDROID_SDK_ROOT:-}" && ! -f native/android/local.properties ]]; then
-  echo "Set ANDROID_HOME to an Android SDK with platform 36 and build-tools 35.0.0." >&2
+  echo "Set ANDROID_HOME to an Android SDK with platform 37.0 and build-tools 37.0.0." >&2
   exit 1
 fi
 native/android/gradlew -p native/android --no-daemon :app:assembleDebug "$@"

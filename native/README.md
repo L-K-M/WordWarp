@@ -74,7 +74,7 @@ native/macos/build/WordWarp.app/Contents/MacOS/WordWarp --self-test /tmp/wordwar
 
 ## Android
 
-Requires Android SDK platform 36 and build tools 35.0.0, Java 17, and the pinned
+Requires Android SDK platform 37.0 and build tools 37.0.0, Java 17, and the pinned
 Node/npm toolchain. Set `ANDROID_HOME` if the SDK is outside its standard location.
 The app targets Android 8.0 or later with an up-to-date Android System WebView.
 

@@ -32,7 +32,8 @@ tasks.register('reportRuntimeLicenseArtifacts') {
 ['debug', 'release'].each { variant ->
     def title = variant.capitalize()
     def destination = layout.buildDirectory.dir("generated/licenseAssets/${variant}")
-    android.sourceSets.getByName(variant).assets.srcDir(destination)
+    // The source set takes no provider; pre<Variant>Build below runs the task first.
+    android.sourceSets.getByName(variant).assets.srcDir(destination.get().asFile)
     def generate = tasks.register("generate${title}LicenseNotices") {
         group = 'verification'
         description = "Verifies and bundles reviewed ${variant} runtime licenses and notices."
