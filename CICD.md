@@ -4,6 +4,10 @@ Every WordWarp workflow follows the same contract: least-privilege permissions, 
 timeouts on every job, immutable third-party action commits, locked npm installs, and no persisted
 checkout credentials.
 
+**Mac jobs.** GitHub has few Mac machines, so the Mac jobs run only for releases and
+when started by hand (`gh workflow run ci.yml --ref <branch>`). On pull requests and
+pushes to `main` they are skipped.
+
 ## Workflows
 
 ### `ci.yml`
