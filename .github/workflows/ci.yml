@@ -229,7 +229,7 @@ jobs:
             native/android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Ensure required Android SDK packages
-        run: "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager 'platforms;android-36' 'build-tools;35.0.0'"
+        run: "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'"
 
       - name: Install locked dependencies, build APK, and lint
         run: |
@@ -239,7 +239,7 @@ jobs:
       - name: Verify debug APK and checksum
         run: |
           set -euo pipefail
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose artifacts/native/WordWarp-android-debug.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose artifacts/native/WordWarp-android-debug.apk
           # unzip -l exits non-zero when the named entry is missing.
           for FILE in assets/licenses/index.html assets/licenses/npm-notices.txt assets/licenses/android/INDEX.txt assets/licenses/android/NOTICES.txt; do
             unzip -l artifacts/native/WordWarp-android-debug.apk "$FILE" >/dev/null
@@ -408,7 +408,7 @@ jobs:
       - name: Install Flatpak tooling
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y flatpak flatpak-builder elfutils librsvg2-bin
+          sudo apt-get install --no-install-recommends -y flatpak flatpak-builder elfutils librsvg2-bin xvfb xauth xdotool dbus
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true   # absent on kernels without the knob
 
       - name: Build Flatpak bundle
@@ -423,6 +423,9 @@ jobs:
           for FILE in licenses/index.html licenses/npm-notices.txt licenses/manifest.json fonts/SOURCES.json; do
             test -s "artifacts/flatpak/build/files/share/wordwarp/web/$FILE"
           done
+
+      - name: Start the Flatpak
+        run: scripts/test-flatpak.sh artifacts/native/WordWarp-linux.flatpak ch.lkmc.wordwarp.WordWarp
 
       - name: Checksum Flatpak bundle
         working-directory: artifacts/native
