@@ -13,6 +13,8 @@ export function mapPathPoint(u: number, v: number, path: PathData): Point {
   if (total === 0) return [u, v];
   const target = clamp01(u) * total;
   let segment = 1;
+  // A repeated start has no tangent. Use the first nonzero segment even at u = 0.
+  while (lengths[segment] === 0) segment += 1;
   while (segment < lengths.length - 1 && lengths[segment]! < target) segment += 1;
   const start = points[segment - 1]!;
   const end = points[segment]!;

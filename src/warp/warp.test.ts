@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { PRESET_WARP_IDS, type WarpSpec } from '../model/types';
+import { PRESET_WARP_IDS, type PathData, type WarpSpec } from '../model/types';
 import { isIdentityWarp } from '../render/fallback2d/warp';
 import { mapWarpPoint } from './index';
 import { mapPathPoint } from './path';
@@ -105,6 +105,32 @@ describe('perspective warp', () => {
 });
 
 describe('path warp', () => {
+  it('keeps the first column at full height when the path starts with repeated points', () => {
+    const path: PathData = {
+      commands: [
+        { type: 'M', point: [0, 0.5] },
+        { type: 'L', point: [0, 0.5] },
+        { type: 'L', point: [0, 0.5] },
+        { type: 'L', point: [1, 0.5] },
+      ],
+    };
+
+    expect(mapPathPoint(0, 0, path)).toEqual([0, 0]);
+    expect(mapPathPoint(0, 1, path)).toEqual([0, 1]);
+    expect(mapPathPoint(1, 1, path)).toEqual([1, 1]);
+  });
+
+  it('leaves points unchanged when the entire path has zero length', () => {
+    const path: PathData = {
+      commands: [
+        { type: 'M', point: [0, 0] },
+        { type: 'L', point: [0, 0] },
+      ],
+    };
+
+    expect(mapPathPoint(0.25, 0.75, path)).toEqual([0.25, 0.75]);
+  });
+
   it('uses one continuous subpath instead of measuring jumps between moves', () => {
     const point = mapPathPoint(0.5, 0.5, {
       commands: [
