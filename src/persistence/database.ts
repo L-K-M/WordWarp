@@ -60,7 +60,7 @@ export async function loadActiveDocument(): Promise<WordWarpDocument | null> {
     const activeId = await db.get('settings', 'active-document');
     if (!activeId) return loadLocalFallback();
     const document = await db.get('documents', activeId);
-    return document ? loadDocument(document) : loadLocalFallback();
+    return document ? readSavedDocument(document) : loadLocalFallback();
   } catch (error) {
     if (isStorageUnavailable(error)) return loadLocalFallback();
     throw error;
@@ -89,9 +89,14 @@ function saveLocalFallback(document: WordWarpDocument, expectedModified?: string
     return false;
   }
   if (expectedModified !== undefined && existingSerialized) {
-    const existing = loadDocument(JSON.parse(existingSerialized) as unknown);
+    let existing: WordWarpDocument | null = null;
+    try {
+      existing = readSavedJson(existingSerialized);
+    } catch {
+      // A damaged fallback copy cannot be compared or recovered; the incoming document replaces it.
+    }
     if (
-      existing.id === document.id &&
+      existing?.id === document.id &&
       existing.meta.modified !== expectedModified
     ) {
       throw new Error('This document was updated in another tab; reload before saving more changes');
@@ -115,7 +120,28 @@ function loadLocalFallback(): WordWarpDocument | null {
     throw error;
   }
   if (!serialized) return null;
-  return loadDocument(JSON.parse(serialized) as unknown);
+  return readSavedJson(serialized);
+}
+
+function readSavedJson(serialized: string): WordWarpDocument {
+  let value: unknown;
+  try {
+    value = JSON.parse(serialized);
+  } catch (error) {
+    throw new Error('The saved document is damaged and cannot be opened.', { cause: error });
+  }
+  return readSavedDocument(value);
+}
+
+function readSavedDocument(value: unknown): WordWarpDocument {
+  try {
+    return loadDocument(value);
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('newer than supported')) {
+      throw new Error('This saved document was made by a newer version of WordWarp.', { cause: error });
+    }
+    throw new Error('The saved document is damaged and cannot be opened.', { cause: error });
+  }
 }
 
 function clearLocalFallback(): void {
