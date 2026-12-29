@@ -853,10 +853,11 @@ button:disabled {
 .canvas-viewport {
   position: relative;
   display: grid;
-  overflow: auto;
+  overflow: hidden;
   min-height: 0;
   padding: 50px 44px 40px;
   place-items: center;
+  touch-action: none;
   background:
     radial-gradient(680px 380px at 78% 8%, rgb(79 220 242 / 10%), transparent 62%),
     radial-gradient(720px 420px at 12% 96%, rgb(255 95 176 / 8%), transparent 58%),
@@ -889,7 +890,6 @@ button:disabled {
   width: min(84%, 980px);
   min-width: 340px;
   transform-origin: center;
-  transition: transform 120ms ease-out;
 }
 
 /* The frame deliberately does not hide its overflow. Handles stand off the element box, so a word

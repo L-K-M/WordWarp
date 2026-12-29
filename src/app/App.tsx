@@ -8,6 +8,7 @@ import {
 import { downloadAnimation, exportAnimation } from '../export/animation';
 import { exportErrorMessage } from '../export/errors';
 import { downloadPng, exportPng } from '../export/png';
+import { clampZoom, wheelPixels, wheelZoomFactor, zoomAroundPoint, type ViewportPan } from '../geometry/viewport';
 import { createDefaultDocument, createDefaultTextElement, createStampElement, STAMP_LABELS } from '../model/defaults';
 import { createId } from '../lib/id';
 import {
@@ -36,6 +37,7 @@ import { DocumentCanvas, type GestureKind } from '../ui/DocumentCanvas';
 import { FontPicker } from '../ui/FontPicker';
 import { PresetPreview } from '../ui/PresetPreview';
 import { RackResizer } from '../ui/RackResizer';
+import { measureCanvasViewport, clampViewportPan } from '../ui/canvas-viewport';
 import { useKeyboardShortcuts } from './useKeyboardShortcuts';
 
 const presetCategories = PRESET_CATEGORY_TABS;
@@ -64,6 +66,26 @@ const GESTURE_LABELS: Record<GestureKind, string> = {
 
 type ExportFormat = 'png' | 'apng' | 'gif';
 
+/**
+ * Store a zoom/pan change after keeping the artboard reachable in the live viewport.
+ *
+ * Wheel, pinch and toolbar zoom all go through here so they agree on limits and cannot leave
+ * the artboard panned completely off screen.
+ */
+function applyBoundedViewport(
+  viewport: HTMLElement | null,
+  wrap: HTMLElement | null,
+  nextZoom: number,
+  nextPan: ViewportPan,
+): void {
+  const zoom = clampZoom(nextZoom);
+  const metrics = viewport && wrap ? measureCanvasViewport(viewport, wrap) : null;
+  const pan = metrics ? clampViewportPan(nextPan, zoom, metrics) : nextPan;
+  const state = useEditorStore.getState();
+  if (state.zoom === zoom && state.pan.x === pan.x && state.pan.y === pan.y) return;
+  state.setZoomPan(zoom, pan);
+}
+
 export function App() {
   const [isExporting, setIsExporting] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<'object' | 'effects' | 'motion' | 'canvas'>('object');
@@ -85,6 +107,8 @@ export function App() {
   const [isImporting, setIsImporting] = useState(false);
   const animationTimeRef = useRef(0);
   const autosaveRef = useRef<AutosaveController | null>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const pendingSearchFocus = useRef(false);
   const stampButtonRef = useRef<HTMLButtonElement>(null);
   const document = useDocumentStore((state) => state.document);
@@ -93,13 +117,15 @@ export function App() {
   const updateDocument = useDocumentStore((state) => state.updateDocument);
   const beginTransaction = useDocumentStore((state) => state.beginTransaction);
   const commitTransaction = useDocumentStore((state) => state.commitTransaction);
+  const cancelTransaction = useDocumentStore((state) => state.cancelTransaction);
   const replaceDocument = useDocumentStore((state) => state.replaceDocument);
   const undo = useDocumentStore((state) => state.undo);
   const redo = useDocumentStore((state) => state.redo);
   const selectedElementId = useEditorStore((state) => state.selectedElementId);
   const selectElement = useEditorStore((state) => state.selectElement);
   const zoom = useEditorStore((state) => state.zoom);
-  const setZoom = useEditorStore((state) => state.setZoom);
+  const pan = useEditorStore((state) => state.pan);
+  const setZoomPan = useEditorStore((state) => state.setZoomPan);
   const leftPanelOpen = useEditorStore((state) => state.leftPanelOpen);
   const rightPanelOpen = useEditorStore((state) => state.rightPanelOpen);
   const toggleLeftPanel = useEditorStore((state) => state.toggleLeftPanel);
@@ -207,6 +233,85 @@ export function App() {
   }, [syncPanelsForViewport]);
 
   useEffect(() => subscribeToServiceWorkerUpdate((update) => setServiceWorkerUpdate(() => update)), []);
+
+  // Wheel and trackpad gestures over the canvas viewport. Ctrl/Cmd + wheel is pinch-to-zoom on a
+  // trackpad (and Ctrl+wheel on a mouse), anchored at the pointer; plain wheel or two-finger scroll
+  // pans, with Shift turning a vertical wheel horizontal. Registered non-passive so the browser's
+  // own page zoom and scroll never run while the pointer is over the canvas.
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const onWheel = (event: WheelEvent) => {
+      const wrap = wrapRef.current;
+      if (!wrap) return;
+      const state = useEditorStore.getState();
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        if (event.deltaY === 0) return;
+        const pageSize = viewport.clientHeight || 800;
+        const nextZoom = clampZoom(state.zoom * wheelZoomFactor(event.deltaY, event.deltaMode, pageSize));
+        if (nextZoom === state.zoom) return;
+        const metrics = measureCanvasViewport(viewport, wrap);
+        if (!metrics) return;
+        const anchorX = event.clientX - metrics.centerX;
+        const anchorY = event.clientY - metrics.centerY;
+        applyBoundedViewport(
+          viewport,
+          wrap,
+          nextZoom,
+          zoomAroundPoint(state.pan, state.zoom, nextZoom, anchorX, anchorY),
+        );
+        return;
+      }
+      const horizontalOnly = event.shiftKey && event.deltaX === 0;
+      const dx = wheelPixels(
+        horizontalOnly ? event.deltaY : event.deltaX,
+        event.deltaMode,
+        viewport.clientWidth || 800,
+      );
+      const dy = horizontalOnly
+        ? 0
+        : wheelPixels(event.deltaY, event.deltaMode, viewport.clientHeight || 800);
+      if (dx === 0 && dy === 0) return;
+      event.preventDefault();
+      applyBoundedViewport(viewport, wrap, state.zoom, {
+        x: state.pan.x - dx,
+        y: state.pan.y - dy,
+      });
+    };
+    viewport.addEventListener('wheel', onWheel, { passive: false });
+    return () => viewport.removeEventListener('wheel', onWheel);
+  }, [isHydrated]);
+
+  // A window or panel resize can leave a panned artboard outside its new bounds; pull it back.
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    let frame: number | null = null;
+    const clamp = () => {
+      const wrap = wrapRef.current;
+      if (!wrap) return;
+      const state = useEditorStore.getState();
+      applyBoundedViewport(viewport, wrap, state.zoom, state.pan);
+    };
+    const schedule = () => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        clamp();
+      });
+    };
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
+    observer?.observe(viewport);
+    const wrap = wrapRef.current;
+    if (wrap) observer?.observe(wrap);
+    window.addEventListener('resize', schedule);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', schedule);
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [isHydrated]);
 
   const hasAnimations = hasEnabledAnimationTracks(document);
   // Derived rather than synchronised: when the last enabled track goes, playback stops on its own.
@@ -835,9 +940,22 @@ export function App() {
   // values at zero -- so this is what stops a gesture on a paused bounce from writing the bounce's
   // own offset back into the document as if the user had put it there.
   const previewDocument = evaluateDocumentAtTime(document, isPlaying ? animationTime : 0);
+  const completeViewportChange = (nextZoom: number, nextPan: ViewportPan) => {
+    applyBoundedViewport(viewportRef.current, wrapRef.current, nextZoom, nextPan);
+  };
+
+  const zoomAroundCentre = (nextZoom: number) => {
+    const state = useEditorStore.getState();
+    const zoomValue = clampZoom(nextZoom);
+    completeViewportChange(
+      zoomValue,
+      zoomAroundPoint(state.pan, state.zoom, zoomValue, 0, 0),
+    );
+  };
+
   const fitZoomToViewport = () => {
-    const viewport = window.document.querySelector('.canvas-viewport');
-    const wrap = window.document.querySelector<HTMLElement>('.artboard-wrap');
+    const viewport = viewportRef.current ?? window.document.querySelector('.canvas-viewport');
+    const wrap = wrapRef.current ?? window.document.querySelector<HTMLElement>('.artboard-wrap');
     if (!(viewport instanceof HTMLElement) || !wrap) return;
     // `offsetWidth` is a layout measurement and ignores the `transform: scale(zoom)` on the wrap,
     // so it is the unzoomed size directly. Measuring the transformed rect and dividing by `zoom`
@@ -853,7 +971,7 @@ export function App() {
     // The result is the absolute zoom that fits, not a factor to apply to the current one.
     const scale = Math.min(availableWidth / wrap.offsetWidth, availableHeight / wrap.offsetHeight);
     if (!Number.isFinite(scale) || scale <= 0) return;
-    setZoom(scale);
+    setZoomPan(clampZoom(scale), { x: 0, y: 0 });
   };
 
   if (restoreError) {
@@ -1067,18 +1185,22 @@ export function App() {
             </span>
           </div>
 
-          <div className="canvas-viewport">
+          <div className="canvas-viewport" ref={viewportRef}>
             <div className="canvas-rulers" aria-hidden="true">
               <span>0</span><span>300</span><span>600</span><span>900</span><span>1200</span>
             </div>
             <div
               className="artboard-wrap"
-              style={{ transform: `scale(${zoom})` }}
+              ref={wrapRef}
+              style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
             >
               <DocumentCanvas
                 document={previewDocument}
                 selectedElementId={selectedElementId}
                 zoom={zoom}
+                pan={pan}
+                onViewportChange={completeViewportChange}
+                onTransformCancel={cancelTransaction}
                 onSelect={selectElement}
                 onTransformStart={isPlaying ? undefined : (id, gesture) => {
                   beginTransaction(GESTURE_LABELS[gesture], `${gesture}:${id}`);
@@ -1096,10 +1218,10 @@ export function App() {
 
           <div className="zoom-strip">
             <button className="orb orb-xs orb-aqua" type="button" onClick={fitZoomToViewport}>Fit</button>
-            <button className="orb orb-xs orb-grape" type="button" onClick={() => setZoom(1)}>100%</button>
-            <button className="orb orb-xs orb-berry" type="button" onClick={() => setZoom(zoom - 0.1)} aria-label="Zoom out">−</button>
+            <button className="orb orb-xs orb-grape" type="button" onClick={() => setZoomPan(1, { x: 0, y: 0 })}>100%</button>
+            <button className="orb orb-xs orb-berry" type="button" onClick={() => zoomAroundCentre(zoom - 0.1)} aria-label="Zoom out">−</button>
             <output className="jelly-pill">{Math.round(zoom * 100)}%</output>
-            <button className="orb orb-xs orb-berry" type="button" onClick={() => setZoom(zoom + 0.1)} aria-label="Zoom in">+</button>
+            <button className="orb orb-xs orb-berry" type="button" onClick={() => zoomAroundCentre(zoom + 0.1)} aria-label="Zoom in">+</button>
             <button
               type="button"
               className={`orb orb-xs orb-lime ${isPlaying ? 'playing' : ''}`}

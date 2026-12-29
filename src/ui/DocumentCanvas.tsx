@@ -19,9 +19,11 @@ import {
   type Handle,
 } from '../geometry/handles';
 import { applyMatrix, invertMatrix } from '../geometry/matrix';
+import { clampZoom, zoomAroundPoint, type ViewportPan } from '../geometry/viewport';
 import type { Element as DocumentElement, Point, Transform, WordWarpDocument } from '../model/types';
 import { PreviewRenderer } from '../render/preview';
 import { ensureFontsForDocument } from '../text/fonts';
+import { canvasViewportCenter } from './canvas-viewport';
 
 /** What a drag is doing, for the history entry it opens. */
 export type GestureKind = 'move' | 'scale' | 'rotate' | 'skew';
@@ -31,10 +33,16 @@ interface DocumentCanvasProps {
   selectedElementId: string | null;
   /** The artboard's CSS scale, so handles keep one size on screen at any zoom. */
   zoom?: number;
+  /** Current viewport pan, in CSS pixels from the viewport centre. */
+  pan?: ViewportPan;
   onSelect: (id: string | null) => void;
   onTransformStart?: (id: string, gesture: GestureKind) => void;
   onTransform?: (id: string, transform: Transform) => void;
   onTransformEnd?: () => void;
+  /** Abort the drag transaction opened by a gesture, rolling the document back. */
+  onTransformCancel?: () => void;
+  /** Two-finger pinch/pan reports the zoom and unclamped pan to the viewport owner. */
+  onViewportChange?: (zoom: number, pan: ViewportPan) => void;
   interactionEnabled?: boolean;
   onRendered?: (width: number, height: number) => void;
   onRendererError?: (message: string) => void;
@@ -55,6 +63,16 @@ interface DragState {
   finish: (() => void) | undefined;
 }
 
+interface PinchState {
+  startDistance: number;
+  /** Midpoint at pinch start, relative to the viewport content-box centre. */
+  startMid: Point;
+  startZoom: number;
+  startPan: ViewportPan;
+  centerX: number;
+  centerY: number;
+}
+
 /* Handle sizes, in CSS pixels: what they are drawn at, and the invisible square that catches the
    pointer. The hit square is comfortably larger so a handle stays grabbable on a touch screen
    without a visual that swamps the artwork. */
@@ -67,10 +85,13 @@ export function DocumentCanvas({
   document,
   selectedElementId,
   zoom = 1,
+  pan = { x: 0, y: 0 },
   onSelect,
   onTransformStart,
   onTransform,
   onTransformEnd,
+  onTransformCancel,
+  onViewportChange,
   interactionEnabled = true,
   onRendered,
   onRendererError,
@@ -78,10 +99,16 @@ export function DocumentCanvas({
   const deferredDocument = useDeferredValue(document);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<DragState | null>(null);
+  const liveRef = useRef({ zoom, pan, onViewportChange, onTransformCancel });
+  const touchesRef = useRef(new Map<number, Point>());
+  const pinchRef = useRef<PinchState | null>(null);
   const renderedRef = useRef(onRendered);
   const rendererErrorRef = useRef(onRendererError);
   useLayoutEffect(() => { renderedRef.current = onRendered; }, [onRendered]);
   useLayoutEffect(() => { rendererErrorRef.current = onRendererError; }, [onRendererError]);
+  useLayoutEffect(() => {
+    liveRef.current = { zoom, pan, onViewportChange, onTransformCancel };
+  }, [zoom, pan, onViewportChange, onTransformCancel]);
   const [frames, setFrames] = useState<Record<string, ElementFrame>>({});
   const rendererRef = useRef<PreviewRenderer | null>(null);
   const [backend, setBackend] = useState<'webgl2' | 'canvas2d'>('canvas2d');
@@ -142,6 +169,122 @@ export function DocumentCanvas({
     if (canvasRef.current?.hasPointerCapture(drag.pointerId)) canvasRef.current.releasePointerCapture(drag.pointerId);
     drag.finish?.();
   }, [interactionEnabled]);
+
+  // Two fingers on the canvas viewport pinch to zoom and drag to pan. The listener lives on the
+  // viewport rather than the artboard so a finger may land on the checkerboard, a handle or the
+  // margin around the artboard. A second finger cancels any single-finger transform first, so
+  // the gesture never leaves an open history transaction behind.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const viewport = canvas?.closest<HTMLElement>('.canvas-viewport');
+    if (!canvas || !viewport) return;
+    const touches = touchesRef.current;
+    const clientPoint = (event: PointerEvent): Point => [event.clientX, event.clientY];
+
+    const beginPinch = () => {
+      const points = [...touches.values()];
+      const first = points[0];
+      const second = points[1];
+      if (!first || !second) return;
+      const { centerX, centerY } = canvasViewportCenter(viewport);
+      const live = liveRef.current;
+      pinchRef.current = {
+        startDistance: Math.hypot(first[0] - second[0], first[1] - second[1]),
+        startMid: [
+          (first[0] + second[0]) / 2 - centerX,
+          (first[1] + second[1]) / 2 - centerY,
+        ],
+        startZoom: live.zoom,
+        startPan: live.pan,
+        centerX,
+        centerY,
+      };
+    };
+
+    const updatePinch = () => {
+      const pinch = pinchRef.current;
+      if (!pinch) return;
+      const points = [...touches.values()];
+      const first = points[0];
+      const second = points[1];
+      if (!first || !second) return;
+      const distance = Math.hypot(first[0] - second[0], first[1] - second[1]);
+      if (pinch.startDistance <= 0 || distance <= 0) return;
+      const nextZoom = clampZoom(pinch.startZoom * (distance / pinch.startDistance));
+      const midX = (first[0] + second[0]) / 2 - pinch.centerX;
+      const midY = (first[1] + second[1]) / 2 - pinch.centerY;
+      // Keep the document point under the starting midpoint fixed while scaling, then carry that
+      // anchor by however far the midpoint itself moved so the same point follows both fingers.
+      const anchored = zoomAroundPoint(
+        pinch.startPan,
+        pinch.startZoom,
+        nextZoom,
+        pinch.startMid[0],
+        pinch.startMid[1],
+      );
+      liveRef.current.onViewportChange?.(nextZoom, {
+        x: anchored.x + (midX - pinch.startMid[0]),
+        y: anchored.y + (midY - pinch.startMid[1]),
+      });
+    };
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType !== 'touch') return;
+      touches.set(event.pointerId, clientPoint(event));
+      if (touches.size === 2) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (dragRef.current) {
+          dragRef.current = null;
+          liveRef.current.onTransformCancel?.();
+        }
+        // Move both pointers' capture to the viewport before their next move, so the remaining
+        // canvas drag handlers stop seeing them even if a finger leaves the artboard.
+        for (const id of touches.keys()) {
+          try {
+            if (!viewport.hasPointerCapture(id)) viewport.setPointerCapture(id);
+          } catch {
+            // A pointer that already ended cannot be captured; the next move simply has no pair.
+          }
+        }
+        beginPinch();
+      } else if (touches.size > 2) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerType !== 'touch' || !touches.has(event.pointerId)) return;
+      touches.set(event.pointerId, clientPoint(event));
+      if (!pinchRef.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      updatePinch();
+    };
+
+    const onPointerEnd = (event: PointerEvent) => {
+      if (event.pointerType !== 'touch' || !touches.has(event.pointerId)) return;
+      touches.delete(event.pointerId);
+      if (!pinchRef.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (touches.size < 2) pinchRef.current = null;
+    };
+
+    viewport.addEventListener('pointerdown', onPointerDown, { capture: true });
+    viewport.addEventListener('pointermove', onPointerMove, { capture: true });
+    viewport.addEventListener('pointerup', onPointerEnd, { capture: true });
+    viewport.addEventListener('pointercancel', onPointerEnd, { capture: true });
+    return () => {
+      viewport.removeEventListener('pointerdown', onPointerDown, { capture: true });
+      viewport.removeEventListener('pointermove', onPointerMove, { capture: true });
+      viewport.removeEventListener('pointerup', onPointerEnd, { capture: true });
+      viewport.removeEventListener('pointercancel', onPointerEnd, { capture: true });
+      touches.clear();
+      pinchRef.current = null;
+    };
+  }, []);
 
   // Measured before the first paint rather than waiting for the observer. Both the render pass
   // that fills `frames` and the observer's callback reach React as ordinary updates, and React is

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 
+import { clampZoom, type ViewportPan } from '../geometry/viewport';
 import { documentStore } from './document-store';
 
 type ViewportMode = 'mobile' | 'tablet' | 'desktop';
@@ -87,7 +88,7 @@ export function defaultPresetSizeStep(viewportWidth: number): number {
 interface EditorState {
   selectedElementId: string | null;
   zoom: number;
-  pan: { x: number; y: number };
+  pan: ViewportPan;
   leftPanelOpen: boolean;
   rightPanelOpen: boolean;
   viewportMode: ViewportMode;
@@ -95,6 +96,7 @@ interface EditorState {
   presetSizeStep: number;
   selectElement: (id: string | null) => void;
   setZoom: (zoom: number) => void;
+  setZoomPan: (zoom: number, pan: ViewportPan) => void;
   setPan: (x: number, y: number) => void;
   toggleLeftPanel: () => void;
   toggleRightPanel: () => void;
@@ -116,8 +118,9 @@ export const useEditorStore = create<EditorState>((set) => ({
     readStoredNumber(PRESET_SIZE_KEY) ?? defaultPresetSizeStep(viewportWidth()),
   ),
   selectElement: (selectedElementId) => set({ selectedElementId }),
-  setZoom: (zoom) => set({ zoom: Math.min(4, Math.max(0.1, zoom)) }),
-  setPan: (x, y) => set({ pan: { x, y } }),
+  setZoom: (zoom) => set({ zoom: clampZoom(zoom) }),
+  setZoomPan: (zoom, pan) => set({ zoom: clampZoom(zoom), pan }),
+  setPan: (x, y) => set({ pan: { x: Number.isFinite(x) ? x : 0, y: Number.isFinite(y) ? y : 0 } }),
   toggleLeftPanel: () => set((state) => ({ leftPanelOpen: !state.leftPanelOpen })),
   toggleRightPanel: () => set((state) => ({ rightPanelOpen: !state.rightPanelOpen })),
   syncPanelsForViewport: (width) => set((state) => {
