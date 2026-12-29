@@ -3,6 +3,9 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { loadDocument } from '../model/migrations';
 import type { WordWarpDocument } from '../model/types';
 
+const CONFLICT_MESSAGE = 'This project was changed in another tab. Reload to see the latest version; your edits on this tab are not saved yet.';
+const QUOTA_MESSAGE = 'Browser storage is full. Save a copy of your work, then free some space to keep autosaving.';
+
 interface WordWarpDb extends DBSchema {
   documents: {
     key: string;
@@ -38,13 +41,14 @@ export async function saveDocument(document: WordWarpDocument, expectedModified?
       existing &&
       existing.meta.modified !== expectedModified
     ) {
-      throw new Error('This document was updated in another tab; reload before saving more changes');
+      throw new Error(CONFLICT_MESSAGE);
     }
     await documents.put(structuredClone(document));
     await transaction.objectStore('settings').put(document.id, 'active-document');
     await transaction.done;
     clearLocalFallback();
   } catch (error) {
+    if (isQuotaExceeded(error)) throw new Error(QUOTA_MESSAGE, { cause: error });
     if (!isStorageUnavailable(error)) throw error;
     if (!saveLocalFallback(document, expectedModified)) {
       throw new Error('Browser storage is unavailable and this document cannot use local fallback storage', {
@@ -94,13 +98,14 @@ function saveLocalFallback(document: WordWarpDocument, expectedModified?: string
       existing.id === document.id &&
       existing.meta.modified !== expectedModified
     ) {
-      throw new Error('This document was updated in another tab; reload before saving more changes');
+      throw new Error(CONFLICT_MESSAGE);
     }
   }
   try {
     localStorage.setItem('wordwarp:document', serialized);
     return true;
-  } catch {
+  } catch (error) {
+    if (isQuotaExceeded(error)) throw new Error(QUOTA_MESSAGE, { cause: error });
     return false;
   }
 }
@@ -129,4 +134,11 @@ function clearLocalFallback(): void {
 
 function isStorageUnavailable(error: unknown): boolean {
   return error instanceof DOMException && ['InvalidStateError', 'NotSupportedError', 'SecurityError'].includes(error.name);
+}
+
+function isQuotaExceeded(error: unknown): boolean {
+  return typeof error === 'object'
+    && error !== null
+    && 'name' in error
+    && (error.name === 'QuotaExceededError' || error.name === 'NS_ERROR_DOM_QUOTA_REACHED');
 }

@@ -36,4 +36,26 @@ describe('autosave', () => {
     expect(mockedSaveDocument.mock.calls[1]![0].name).toBe('Second edit');
     autosave.stop();
   });
+
+  it('retries a failed save without another edit and reports recovery', async () => {
+    mockedSaveDocument
+      .mockRejectedValueOnce(new Error('Storage is busy'))
+      .mockResolvedValue(undefined);
+    const onError = vi.fn();
+    const onSaved = vi.fn();
+    let tick = 0;
+    const store = createDocumentStore(createDefaultDocument(), {
+      isoClock: () => new Date(1_700_000_000_000 + tick++).toISOString(),
+    });
+    const autosave = startAutosave(store, onError, 20, { retryDelay: 20, onSaved });
+
+    store.getState().updateDocument('Retry edit', (draft) => { draft.name = 'Retry me'; });
+
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'Storage is busy' }));
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(mockedSaveDocument).toHaveBeenCalledTimes(2);
+    expect(mockedSaveDocument.mock.calls[1]![0].name).toBe('Retry me');
+    autosave.stop();
+  });
 });
