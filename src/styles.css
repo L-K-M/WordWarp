@@ -380,8 +380,13 @@ button:disabled {
    --------------------------------------------------------------------------- */
 
 .app-shell {
+  /* The header and film strip heights are named because the fixed overlay panels position
+     themselves against them at narrow widths, where the header becomes two rows. */
+  --topbar-height: 88px;
+  --layers-height: 104px;
+
   display: grid;
-  grid-template-rows: 88px minmax(0, 1fr) 104px;
+  grid-template-rows: var(--topbar-height) minmax(0, 1fr) var(--layers-height);
 
   /* A bare `min-height` lets the shell grow past the viewport, which takes the middle row with
      it, so the side panels never get a bounded height and their `overflow: auto` has nothing to
@@ -405,8 +410,9 @@ button:disabled {
 
   /* The action cluster is the widest thing in this row and its buttons never shrink, so it takes
      a larger share than the brand: an even 1fr:1fr split starves it at the desktop breakpoint and
-     the export button overlaps the history orbs. */
-  grid-template-columns: minmax(220px, 1fr) auto minmax(450px, 1.7fr);
+     the export button overlaps the history orbs. Share stands between history and the cluster so
+     narrow screens can move it beside the history orbs without changing the desktop order. */
+  grid-template-columns: minmax(220px, 1fr) auto auto auto;
   align-items: center;
   gap: 20px;
   padding: 0 22px;
@@ -456,12 +462,28 @@ button:disabled {
   justify-content: flex-end;
 }
 
+.share-button {
+  flex: 0 0 auto;
+}
+
 .topbar-actions .panel-toggle {
   display: none;
 }
 
 .topbar-actions .export-button {
   min-width: 152px;
+}
+
+.export-format-name {
+  margin-left: 0.18em;
+  white-space: nowrap;
+}
+
+@media (max-width: 1200px) {
+  .topbar {
+    gap: 12px;
+    padding: 0 16px;
+  }
 }
 
 .export-format {
@@ -1343,6 +1365,8 @@ button:disabled {
 .metadata-curve .metadata-field + .metadata-field { margin-top: 8px; }
 .inspector-empty { padding: 14px; color: var(--mint); font-size: 13px; line-height: 1.5; }
 .inspector-hint { margin: 4px 5px 12px; color: var(--mint); font-size: 12px; line-height: 1.5; }
+.canvas-licenses { margin: 16px 4px 4px; }
+.canvas-licenses a { color: var(--cream); text-underline-offset: 3px; }
 
 .effect-color-controls {
   display: flex;
@@ -1668,7 +1692,8 @@ button:disabled {
 .update-banner {
   position: fixed;
   right: 20px;
-  bottom: 20px;
+  /* Above the film strip, so it never covers the layer commands. */
+  bottom: calc(var(--layers-height) + 16px);
   z-index: 60;
   display: flex;
   align-items: center;
@@ -1780,53 +1805,86 @@ button:disabled {
    --------------------------------------------------------------------------- */
 
 @media (max-width: 1050px) {
-  /* The action cluster gains the two panel toggles here, so it is the row's widest part while the
-     window is at its narrowest. Sizing its track to that content set the whole shell's width and
-     every row stretched past the viewport; giving the brand and history the space they need and
-     letting the cluster scroll keeps the shell inside the window with every control reachable. */
+  .app-shell {
+    --topbar-height: 108px;
+  }
+
+  /* Two rows: brand, history and Share stay on the first; the style toggle, inspector toggle and
+     export controls share the second. Nothing scrolls sideways, so Export is always on screen. */
   .topbar {
     grid-template-columns: auto auto minmax(0, 1fr);
-    gap: 14px;
-    padding: 0 14px;
+    grid-template-rows: 44px 44px;
+    grid-template-areas:
+      "brand history share"
+      "actions actions actions";
+    align-content: center;
+    row-gap: 6px;
+    column-gap: 10px;
+    padding: 6px 14px;
   }
 
-  /* `justify-content: flex-end` would overflow backwards, past the scroll container's start edge,
-     leaving the first buttons unreachable. An auto margin right-aligns the row while it fits and
-     collapses to zero once it does not. */
+  .brand {
+    grid-area: brand;
+  }
+
+  .brand-logo {
+    height: 44px;
+  }
+
+  .history-actions {
+    grid-area: history;
+    gap: 6px;
+  }
+
+  .share-button {
+    grid-area: share;
+    justify-self: end;
+    min-height: 44px;
+    padding: 0 16px;
+    font-size: 14px;
+  }
+
   .topbar-actions {
+    grid-area: actions;
     justify-content: flex-start;
     gap: 8px;
-    overflow-x: auto;
-    scrollbar-width: none;
+    overflow: visible;
   }
 
-  .topbar-actions > :first-child {
+  /* The export controls stay grouped at the trailing edge, with the panel toggles at the start. */
+  .topbar-actions .export-format {
     margin-left: auto;
   }
 
-  .topbar-actions::-webkit-scrollbar {
-    display: none;
-  }
-
   .topbar-actions .orb-sm {
-    padding: 0 16px;
+    min-height: 44px;
+    padding: 0 14px;
+    font-size: 14px;
   }
 
   .topbar-actions .export-button {
-    min-width: 124px;
-    padding: 0 20px;
+    min-width: 112px;
+    min-height: 44px;
+    padding: 0 14px;
+    font-size: 14px;
   }
 
-  /* Narrower box, so the pill's own padding comes back as room for the label instead of clipping
-     "PNG" to "PN". */
   .export-format {
-    width: 76px;
-    padding-inline: 9px;
+    width: 72px;
+    min-height: 44px;
+    padding-inline: 8px;
+    font-size: 14px;
+  }
+
+  .export-scale {
+    width: 64px;
   }
 
   .history-actions .orb {
-    min-width: 48px;
-    padding: 0 14px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 14px;
   }
 
   .topbar-actions .panel-toggle {
@@ -1846,8 +1904,8 @@ button:disabled {
      layout -- capped short of the full window, which leaves the canvas visible behind it. */
   .workspace:not(.left-closed) .preset-panel {
     position: fixed;
-    top: 88px;
-    bottom: 104px;
+    top: var(--topbar-height);
+    bottom: var(--layers-height);
     left: 0;
     z-index: 30;
     visibility: visible;
@@ -1858,71 +1916,87 @@ button:disabled {
 }
 
 @media (max-width: 740px) {
-  body {
-    overflow: hidden auto;
-  }
-
-  .history-actions {
-    display: none;
-  }
-
   .app-shell {
-    /* Narrow screens scroll the page itself (see `body` above), so the shell is free to grow
-       past the viewport here and must not be pinned to it. */
-    height: auto;
-    overflow: visible;
-    grid-template-rows: 76px minmax(520px, calc(100vh - 160px)) 84px;
+    --topbar-height: 100px;
+    --layers-height: 116px;
   }
 
   .topbar {
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 6px;
-    padding: 0 6px;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-rows: 44px 44px;
+    grid-template-areas:
+      "brand history share"
+      "actions actions actions";
+    row-gap: 2px;
+    column-gap: 6px;
+    padding: 5px 6px;
   }
 
   /* The lockup is wide, so at phone width it shrinks rather than collapsing to a square mark --
      there is no square crop of a wordmark that stays the wordmark. */
   .brand-logo {
-    height: 52px;
+    height: 40px;
   }
 
-  .topbar-actions button {
-    width: 52px;
-    min-width: 52px;
-    min-height: 48px;
-    padding-inline: 3px;
-    font-size: 11px;
+  .history-actions {
+    display: flex;
+    gap: 4px;
+  }
+
+  .history-actions .orb {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 9px;
+    font-size: 13px;
+  }
+
+  .share-button {
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 13px;
   }
 
   .topbar-actions {
-    justify-content: flex-start;
     gap: 4px;
-    /* More controls than fit at 320px: the row scrolls instead of pushing the brand off the
-       left edge (which `justify-content: flex-end` caused by overflowing backwards). */
-    overflow-x: auto;
-    scrollbar-width: none;
   }
 
-  /* The brand is down to its mark here, so the controls start beside it rather than being pushed
-     to the right edge with a hole in the middle. */
-  .topbar-actions > :first-child {
-    margin-left: 0;
+  .topbar-actions .orb-sm {
+    min-height: 44px;
+    padding: 0 10px;
+    font-size: 13px;
   }
 
-  .topbar-actions::-webkit-scrollbar {
-    display: none;
-  }
-
-  .export-format {
-    width: 64px;
-    min-height: 48px;
+  .topbar-actions .export-format {
+    width: 56px;
+    min-height: 44px;
+    padding-inline: 6px;
     font-size: 12px;
+  }
+
+  .topbar-actions .export-scale {
+    width: 48px;
+    padding-inline: 4px;
   }
 
   .topbar-actions .export-button {
-    width: 80px;
-    min-width: 80px;
+    min-width: 78px;
+    min-height: 44px;
+    padding: 0 10px;
     font-size: 12px;
+  }
+
+  .licenses-link {
+    display: none;
+  }
+
+  body {
+    overflow: hidden;
+  }
+
+  .app-shell {
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
   }
 
   .canvas-panel {
@@ -1936,10 +2010,6 @@ button:disabled {
   }
 
   .zoom-strip {
-    gap: 6px;
-  }
-
-  .layer-actions {
     gap: 6px;
   }
 
@@ -1980,7 +2050,7 @@ button:disabled {
     display: block;
     position: fixed;
     right: 0;
-    bottom: 84px;
+    bottom: var(--layers-height);
     left: 0;
     z-index: 35;
     visibility: visible;
@@ -1993,8 +2063,8 @@ button:disabled {
   }
 
   .workspace:not(.left-closed) .preset-panel {
-    top: 76px;
-    bottom: 84px;
+    top: var(--topbar-height);
+    bottom: var(--layers-height);
   }
 
   .canvas-status {
@@ -2010,20 +2080,48 @@ button:disabled {
     width: 96%;
   }
 
+  /* Two rows in the film strip: the layers get the full width above, and all five layer
+     commands (including Delete) get an even share of the row below. */
   .layers-strip {
-    grid-template-columns: 64px minmax(0, 1fr) auto;
-    gap: 8px;
-    padding: 12px 10px;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      "title list"
+      "actions actions";
+    align-content: center;
+    column-gap: 8px;
+    row-gap: 6px;
+    padding: 8px 10px;
+  }
+
+  .layers-title {
+    grid-area: title;
+  }
+
+  .layer-list {
+    grid-area: list;
+    padding: 0 2px;
+  }
+
+  .layer-actions {
+    grid-area: actions;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .layer-actions .orb-xs {
+    width: 100%;
+    min-width: 0;
   }
 
   .layer-item {
     min-width: 140px;
-    height: 56px;
+    height: 48px;
   }
 
   .toast-region {
     right: 12px;
-    bottom: 100px;
+    bottom: calc(var(--layers-height) + 14px);
     left: 12px;
   }
 
@@ -2048,9 +2146,129 @@ button:disabled {
   .font-picker-list {
     max-height: 46vh;
   }
+}
 
-  .layer-actions button:last-child {
+@media (max-width: 360px) {
+  .brand-logo {
+    height: 36px;
+  }
+
+  .history-actions .orb {
+    padding: 0 7px;
+    font-size: 12px;
+  }
+
+  .share-button {
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  .topbar-actions {
+    gap: 3px;
+  }
+
+  .topbar-actions .orb-sm {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+
+  .topbar-actions .export-format {
+    width: 48px;
+    padding-inline: 4px;
+    font-size: 11px;
+  }
+
+  .topbar-actions .export-scale {
+    width: 42px;
+    padding-inline: 2px;
+  }
+
+  .topbar-actions .export-button {
+    min-width: 0;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+
+  .export-format-name,
+  .export-star {
     display: none;
+  }
+}
+
+/* A phone in landscape has little height to spare: keep the same mobile header, but let the page
+   scroll so the canvas keeps a usable minimum height instead of collapsing. */
+@media (max-width: 740px) and (max-height: 520px) {
+  body {
+    overflow: hidden auto;
+  }
+
+  .app-shell {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+    grid-template-rows: var(--topbar-height) minmax(300px, calc(100dvh - var(--topbar-height) - var(--layers-height))) var(--layers-height);
+  }
+
+  .canvas-viewport {
+    padding: 20px 16px;
+  }
+}
+
+/* Landscape tablets get one compact header row and a single-row film strip so the canvas is not
+   squeezed between two tall bars. */
+@media (min-width: 741px) and (max-height: 520px) {
+  .app-shell {
+    --topbar-height: 64px;
+    --layers-height: 64px;
+  }
+
+  .topbar {
+    grid-template-columns: auto auto auto minmax(0, 1fr);
+    grid-template-rows: 44px;
+    grid-template-areas: "brand history share actions";
+    row-gap: 0;
+    column-gap: 12px;
+    padding: 8px 12px;
+  }
+
+  .topbar-actions {
+    gap: 6px;
+  }
+
+  .licenses-link {
+    display: none;
+  }
+
+  .layers-strip {
+    grid-template-columns: 84px minmax(0, 1fr) auto;
+    gap: 10px;
+    padding: 8px 12px;
+  }
+
+  .layer-list {
+    padding: 0 2px;
+  }
+
+  .layer-item {
+    height: 44px;
+    min-width: 140px;
+  }
+
+  .layers-title span {
+    font-size: 12px;
+  }
+
+  .canvas-panel {
+    grid-template-rows: 48px minmax(0, 1fr) 48px;
+  }
+
+  .canvas-viewport {
+    padding: 18px 24px;
+  }
+
+  .artboard-wrap {
+    width: min(84%, calc((100dvh - 270px) * 1.9));
+    min-width: 200px;
   }
 }
 
