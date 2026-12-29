@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest';
+
+import { createEffect } from '../effects/defaults';
+import { createDefaultDocument, createStampElement } from '../model/defaults';
+import type { WordWarpDocument } from '../model/types';
+import type { TextContext } from '../text/layout';
+import { getExportBounds, validateExportSize } from './bounds';
+
+// Stamps are measured from their box and matrix alone, so these bounds tests do not need a
+// canvas 2D context.
+const context = {} as TextContext;
+
+function shadowDocument(): WordWarpDocument {
+  const document = createDefaultDocument();
+  const star = createStampElement('star', [600, 315]);
+  const shadow = createEffect('longShadow');
+  shadow.length = 'toEdge';
+  shadow.angle = 45;
+  star.effects.push(shadow);
+  document.elements = [star];
+  return document;
+}
+
+describe('export bounds', () => {
+  it('keeps an extend-to-edge long shadow inside the canvas instead of expanding every side', () => {
+    const document = shadowDocument();
+    const bounds = getExportBounds(document, context);
+
+    // The preview clips the shadow to the 1200 x 630 canvas, so the cropped export is the canvas
+    // plus the document's normal 48 px export padding, not a canvas diagonal added to all sides.
+    expect(bounds).toEqual({ x: -48, y: -48, width: 1296, height: 726 });
+    expect(validateExportSize(bounds, 2)).toEqual({ width: 2592, height: 1452 });
+  });
+
+  it('still lets other effects and layers extend past the canvas', () => {
+    const document = shadowDocument();
+    const other = createStampElement('heart', [1300, 315]);
+    const glow = createEffect('outerGlow');
+    glow.size = 60;
+    other.effects.push(glow);
+    document.elements.push(other);
+
+    const bounds = getExportBounds(document, context);
+    expect(bounds.x + bounds.width).toBeGreaterThan(document.canvas.width + 48);
+  });
+
+  it('does not clip ordinary elements that have no edge shadow', () => {
+    const document = createDefaultDocument();
+    const star = createStampElement('star', [1300, 315]);
+    const glow = createEffect('outerGlow');
+    glow.size = 60;
+    star.effects.push(glow);
+    document.elements = [star];
+
+    const bounds = getExportBounds(document, context);
+    expect(bounds.x + bounds.width).toBeGreaterThan(document.canvas.width + 48);
+  });
+});

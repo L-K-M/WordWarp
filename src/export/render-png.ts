@@ -76,7 +76,7 @@ export function renderRgbaOnSurface(
   const maximumReach = maximumEffectReach(document, context, bounds);
   const scaledReach = Math.ceil(maximumReach * scale);
   if (shouldTile && scaledReach > 1024) {
-    throw new Error('Effects on this large export require more than 1024 pixels of tile overlap');
+    throw new Error('This artwork needs more than 1024 pixels of overlap between export tiles. Export at a lower resolution.');
   }
   const halo = shouldTile ? scaledReach : 0;
   const coreSize = Math.max(512, 4096 - halo * 2);
