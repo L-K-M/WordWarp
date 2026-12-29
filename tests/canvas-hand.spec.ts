@@ -23,7 +23,11 @@ test.describe('canvas hand', () => {
     await page.getByRole('button', { name: 'Zoom in' }).click();
     await page.getByRole('button', { name: 'Zoom in' }).click();
     await expect.poll(async () => (await measure()).backingWidth).toBeGreaterThan(initial.backingWidth * 1.15);
-    const zoomed = await measure();
-    expect(Math.abs(zoomed.backingWidth - zoomed.cssWidth * zoomed.dpr)).toBeLessThanOrEqual(3);
+    // The artboard animates its CSS scale over 120 ms while the canvas redraws at the committed
+    // zoom immediately, so wait for the displayed width to catch up before comparing the two.
+    await expect.poll(async () => {
+      const zoomed = await measure();
+      return Math.abs(zoomed.backingWidth - zoomed.cssWidth * zoomed.dpr);
+    }).toBeLessThanOrEqual(3);
   });
 });
