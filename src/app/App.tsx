@@ -24,6 +24,7 @@ import brandLogo from '../assets/brand/wordwarp-logo.png';
 import { startAutosave, type AutosaveController } from '../persistence/autosave';
 import { loadActiveDocument, saveDocument } from '../persistence/database';
 import { applyPresetToElement, BUILT_IN_PRESETS } from '../presets/library';
+import { previewTextFor } from '../presets/preview-text';
 import { PRESET_CATEGORY_TABS } from '../presets/types';
 import type { Preset, PresetCategory } from '../presets/types';
 import { buildShareUrl, decodeShareFragment } from '../share/url';
@@ -262,6 +263,17 @@ export function App() {
   const selectedElement = document.elements.find((element) => element.id === selectedElementId);
   const selectedText = selectedElement?.type === 'text' ? selectedElement : null;
   const selectedShape = selectedElement?.type === 'shape' ? selectedElement : null;
+
+  // Style cards sample the document's own word. Debounced so a typing burst renders one set of
+  // card thumbnails rather than one per keystroke; the selected text layer wins, then the first
+  // text layer, then the original "Ww" fallback.
+  const rawPreviewText = previewTextFor(document, selectedElementId);
+  const [previewText, setPreviewText] = useState(rawPreviewText);
+  useEffect(() => {
+    if (rawPreviewText === previewText) return;
+    const timer = setTimeout(() => setPreviewText(rawPreviewText), 180);
+    return () => clearTimeout(timer);
+  }, [previewText, rawPreviewText]);
 
   const inspectorSections = useMemo(() => buildInspector(document, selectedElementId), [document, selectedElementId]);
   const objectInspector = inspectorSections.find((section) => section.category === 'object');
@@ -1013,7 +1025,7 @@ export function App() {
                 type="button"
                 onClick={() => applyPreset(preset)}
               >
-                <PresetPreview key={preset.id} preset={preset} swatch={swatchGradient(preset.preview)} />
+                <PresetPreview key={preset.id} preset={preset} swatch={swatchGradient(preset.preview)} previewText={previewText} />
                 <span className="preset-meta">
                   <strong>{preset.name}</strong>
                   <small>{preset.category.toUpperCase()}{preset.animated ? ' / MOTION' : ''}</small>
