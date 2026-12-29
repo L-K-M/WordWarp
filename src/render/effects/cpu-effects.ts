@@ -12,6 +12,11 @@ import type {
   TextureOverlayEffect,
 } from '../../model/types';
 
+interface EffectLayer {
+  surface: CanvasSurface;
+  blendMode?: BlendMode;
+}
+
 interface EffectOptions {
   scale: number;
   globalLight: { angle: number; altitude: number };
@@ -66,7 +71,7 @@ export function renderEffectStack(
       continue;
     }
     const layers = renderFaceEffect(effect, faceAlpha, getDistance, getPaintBounds, width, height, options);
-    for (const layer of layers) drawLayer(outputContext, layer, effect.blendMode);
+    for (const layer of layers) drawLayer(outputContext, layer.surface, layer.blendMode ?? effect.blendMode);
   }
 
   for (const effect of effects) {
@@ -185,7 +190,7 @@ function renderFaceEffect(
   width: number,
   height: number,
   options: EffectOptions,
-): CanvasSurface[] {
+): EffectLayer[] {
   if (effect.kind === 'fill' || effect.kind === 'reflection') return [];
 
   if (effect.kind === 'stroke') {
@@ -199,7 +204,7 @@ function renderFaceEffect(
     for (let index = 0; index < mask.length; index += 1) {
       mask[index] = Math.round(255 * bandCoverage(distance[index]!, lo, hi));
     }
-    return [colorizePaint(mask, width, height, effect.paint, effect.opacity, getPaintBounds())];
+    return [{ surface: colorizePaint(mask, width, height, effect.paint, effect.opacity, getPaintBounds()) }];
   }
 
   if (effect.kind === 'innerGlow') {
@@ -214,7 +219,7 @@ function renderFaceEffect(
       }
     }
     applyContour(mask, effect.contour);
-    return [colorizePaint(mask, width, height, effect.paint, effect.opacity, getPaintBounds())];
+    return [{ surface: colorizePaint(mask, width, height, effect.paint, effect.opacity, getPaintBounds()) }];
   }
 
   if (effect.kind === 'innerShadow') {
@@ -232,7 +237,7 @@ function renderFaceEffect(
       blurred[index] = Math.round(blurred[index]! * (faceAlpha[index]! / 255));
     }
     applyContour(blurred, effect.contour);
-    return [colorize(blurred, width, height, effect.color, effect.opacity)];
+    return [{ surface: colorize(blurred, width, height, effect.color, effect.opacity) }];
   }
 
   if (effect.kind === 'satin') {
@@ -248,13 +253,13 @@ function renderFaceEffect(
       mask[index] = Math.round((effect.invert ? 255 - difference : difference) * (faceAlpha[index]! / 255));
     }
     applyContour(mask, effect.contour);
-    return [colorize(mask, width, height, effect.color, effect.opacity)];
+    return [{ surface: colorize(mask, width, height, effect.color, effect.opacity) }];
   }
 
   if (effect.kind === 'bevel') return renderBevel(effect, faceAlpha, getDistance(), width, height, options);
 
   if (effect.kind === 'textureOverlay') {
-    return [renderTexture(effect, faceAlpha, getDistance, width, height, options)];
+    return [{ surface: renderTexture(effect, faceAlpha, getDistance, width, height, options) }];
   }
 
   return [];
@@ -267,7 +272,7 @@ function renderBevel(
   width: number,
   height: number,
   options: EffectOptions,
-): CanvasSurface[] {
+): EffectLayer[] {
   const size = Math.max(1, effect.size * options.scale);
   const angle = ((effect.useGlobalLight ? options.globalLight.angle : effect.angle) * Math.PI) / 180;
   const altitude = ((effect.useGlobalLight ? options.globalLight.altitude : effect.altitude) * Math.PI) / 180;
@@ -331,9 +336,18 @@ function renderBevel(
   }
   applyContour(highlight, effect.glossContour);
   applyContour(shadow, effect.glossContour);
+  // The light and shade of a bevel blend into the surface with their own modes (screen and
+  // multiply by default). A non-normal effect-level blend mode is an explicit override from the
+  // generic blend control, so it still wins when the user has set one.
   return [
-    colorize(highlight, width, height, effect.highlight.color, effect.opacity * effect.highlight.opacity),
-    colorize(shadow, width, height, effect.shadow.color, effect.opacity * effect.shadow.opacity),
+    {
+      surface: colorize(highlight, width, height, effect.highlight.color, effect.opacity * effect.highlight.opacity),
+      blendMode: effect.blendMode === 'normal' ? effect.highlight.blendMode : effect.blendMode,
+    },
+    {
+      surface: colorize(shadow, width, height, effect.shadow.color, effect.opacity * effect.shadow.opacity),
+      blendMode: effect.blendMode === 'normal' ? effect.shadow.blendMode : effect.blendMode,
+    },
   ];
 }
 
