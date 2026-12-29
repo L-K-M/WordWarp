@@ -669,7 +669,8 @@ test('style library scrolls to every preset and previews the real render', async
 
 test('the style rack opens three across and resizes by pointer and keyboard', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
-  await page.setViewportSize({ width: 1600, height: 900 });
+  // Wide enough that the canvas keeps its working width when the rack is dragged to 860px.
+  await page.setViewportSize({ width: 2000, height: 900 });
   await page.goto('./');
 
   const columnCount = () => page.locator('.preset-grid').evaluate((node) =>
@@ -723,7 +724,7 @@ test('the first arrow key moves a rack carried over from a wider display', async
   const rackWidth = () => page.locator('.preset-panel').evaluate((node) =>
     Math.round(node.getBoundingClientRect().width));
   const drawn = await rackWidth();
-  expect(drawn).toBe(1280 - 712);
+  expect(drawn).toBe(1280 - 920);
 
   await page.locator('.rack-resizer').focus();
   await page.keyboard.press('ArrowLeft');

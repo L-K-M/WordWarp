@@ -20,11 +20,24 @@ export const RACK_DEFAULT_WIDTH = 636;
 const RACK_MAX_WIDTH = 1400;
 
 /**
- * The canvas column's minimum plus the inspector's fixed width. The rack may take whatever the
- * window has beyond these two; `.workspace` re-applies the same limit in CSS so a window that
- * shrinks after the fact cannot leave the grid overflowing.
+ * The canvas column's working width plus the inspector's fixed width. The rack may take whatever
+ * the window has beyond these two; `.workspace` re-applies the same limit in CSS so a window that
+ * shrinks after the fact cannot leave the grid overflowing. The canvas needs at least 568px: a
+ * 636px rack beside the 352px inspector left it 452px wide on a 1440px screen and the artboard
+ * shrank to 340px.
  */
-const RESERVED_WORKSPACE_WIDTH = 712;
+const RESERVED_WORKSPACE_WIDTH = 920;
+
+/** Padding and divider around the preset grid, matching `styles.css`. Scrollbars are left out
+ * because overlay scrollbars take no width and this is only a starting card size. */
+const PRESET_GRID_CHROME = 2 * 16 + 3;
+const PRESET_GAP = 14;
+
+/** The rack width that will actually be drawn in this window: overlay below 1051px, column above. */
+function drawnRackWidth(viewportWidth: number): number {
+  if (viewportWidth <= 1050) return Math.min(RACK_DEFAULT_WIDTH, viewportWidth * 0.86);
+  return Math.min(RACK_DEFAULT_WIDTH, maxRackWidth(viewportWidth));
+}
 
 /**
  * Preview card widths, in CSS pixels, that the rack's size stepper walks through.
@@ -38,16 +51,6 @@ const RESERVED_WORKSPACE_WIDTH = 712;
 export const PRESET_SIZES = [106, 136, 186, 286, 400] as const;
 export const PRESET_SIZE_LABELS = ['XS', 'S', 'M', 'L', 'XL'] as const;
 export const DEFAULT_PRESET_SIZE_STEP = 2;
-
-/**
- * Two default-sized cards need 386px of grid, so a rack narrower than 436px once its padding,
- * divider and scrollbar are paid for can only show one -- stretched the full width of the panel,
- * which reads as a bug rather than a preview. That is a window of 1148px, below which the rack
- * opens one step down. A starting point only: a size the user picks is kept whatever the window
- * does afterwards.
- */
-const NARROW_DESKTOP_WIDTH = 1148;
-const NARROW_PRESET_SIZE_STEP = 1;
 
 const RACK_WIDTH_KEY = 'wordwarp:rack-width';
 const PRESET_SIZE_KEY = 'wordwarp:preset-size';
@@ -80,8 +83,17 @@ export function clampPresetSizeStep(step: number): number {
   return Math.min(Math.max(Math.round(step), 0), PRESET_SIZES.length - 1);
 }
 
+/**
+ * The largest card size that still shows two columns in the rack this window will draw, so a
+ * narrow desktop window opens on two readable cards instead of one stretched to the panel width.
+ * Falls back to the smallest step when even two of those do not fit.
+ */
 export function defaultPresetSizeStep(viewportWidth: number): number {
-  return viewportWidth < NARROW_DESKTOP_WIDTH ? NARROW_PRESET_SIZE_STEP : DEFAULT_PRESET_SIZE_STEP;
+  const rack = drawnRackWidth(viewportWidth);
+  for (let step = DEFAULT_PRESET_SIZE_STEP; step >= 0; step -= 1) {
+    if (2 * PRESET_SIZES[step]! + PRESET_GAP + PRESET_GRID_CHROME <= rack) return step;
+  }
+  return 0;
 }
 
 interface EditorState {

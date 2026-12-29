@@ -24,10 +24,11 @@ afterEach(() => {
 
 describe('rack width', () => {
   it('leaves the canvas and inspector their space', () => {
-    // 712px is the canvas column's 360px minimum plus the inspector's 352px. A rack wider than
-    // the remainder would push the workspace grid past the window.
-    expect(maxRackWidth(1440)).toBe(1440 - 712);
-    expect(clampRackWidth(2000, 1440)).toBe(728);
+    // 920px is the canvas column's working width plus the inspector's 352px. A rack wider than
+    // the remainder would squeeze the canvas below its working width.
+    expect(maxRackWidth(1440)).toBe(1440 - 920);
+    expect(clampRackWidth(2000, 1440)).toBe(520);
+    expect(maxRackWidth(1600)).toBeGreaterThanOrEqual(RACK_DEFAULT_WIDTH);
   });
 
   it('never collapses below the minimum, even in a window too small to hold it', () => {
@@ -67,7 +68,7 @@ describe('rack width', () => {
   it('clamps a drag against the live window', () => {
     vi.stubGlobal('window', { innerWidth: 1280 });
     useEditorStore.getState().setRackWidth(900);
-    expect(useEditorStore.getState().rackWidth).toBe(1280 - 712);
+    expect(useEditorStore.getState().rackWidth).toBe(1280 - 920);
   });
 
   it('restores the default width on reset', () => {
@@ -125,14 +126,23 @@ describe('preview size', () => {
     const chrome = 2 * 16 + 3 + 15; // padding, the divider, and a classic scrollbar
     const twoAcross = (step: number) => 2 * (PRESET_SIZES[step] ?? 0) + 14 + chrome;
 
-    // A 1100px window leaves the rack 388px, which is short of the 436px two default cards want.
-    expect(defaultPresetSizeStep(1100)).toBe(1);
-    expect(twoAcross(defaultPresetSizeStep(1100))).toBeLessThanOrEqual(maxRackWidth(1100));
-    expect(twoAcross(DEFAULT_PRESET_SIZE_STEP)).toBeGreaterThan(maxRackWidth(1100));
+    // A 1280px window leaves the rack 360px, which is short of the 436px two default cards want
+    // but wide enough for two of the next size down.
+    expect(defaultPresetSizeStep(1280)).toBe(1);
+    expect(twoAcross(defaultPresetSizeStep(1280))).toBeLessThanOrEqual(maxRackWidth(1280));
+    expect(twoAcross(DEFAULT_PRESET_SIZE_STEP)).toBeGreaterThan(maxRackWidth(1280));
 
-    // And the moment two do fit, the rack opens at the default size again.
-    expect(defaultPresetSizeStep(1148)).toBe(DEFAULT_PRESET_SIZE_STEP);
-    expect(twoAcross(DEFAULT_PRESET_SIZE_STEP)).toBeLessThanOrEqual(maxRackWidth(1148));
+    // And the moment two default cards fit, the rack opens at the default size again.
+    expect(defaultPresetSizeStep(1356)).toBe(DEFAULT_PRESET_SIZE_STEP);
+    expect(twoAcross(DEFAULT_PRESET_SIZE_STEP)).toBeLessThanOrEqual(maxRackWidth(1356));
     expect(defaultPresetSizeStep(1440)).toBe(DEFAULT_PRESET_SIZE_STEP);
+    expect(defaultPresetSizeStep(1600)).toBe(DEFAULT_PRESET_SIZE_STEP);
+  });
+
+  it('keeps two cards across in the phone and tablet overlay rack', () => {
+    // The overlay rack is capped at 86vw rather than the desktop allowance.
+    expect(defaultPresetSizeStep(390)).toBe(1);
+    expect(defaultPresetSizeStep(320)).toBe(0);
+    expect(defaultPresetSizeStep(768)).toBe(DEFAULT_PRESET_SIZE_STEP);
   });
 });
