@@ -35,10 +35,21 @@ export class PreviewRenderer {
     this.backend = presenter ? 'webgl2' : 'canvas2d';
   }
 
-  render(document: WordWarpDocument): RenderResult {
-    resizeCanvas(this.target, document.canvas.width, document.canvas.height);
-    resizeCanvas(this.staging, document.canvas.width, document.canvas.height);
-    const result = renderDocument2d(this.stagingContext, document);
+  /**
+   * Draw the document for display at `scale` device pixels per document unit.
+   *
+   * Preview rendering takes an explicit scale so a small on-screen artboard does not pay for
+   * full document resolution on every edit. The same fallback renderer and scale semantics the
+   * exporter uses apply here; only the target resolution is chosen for the screen.
+   */
+  render(document: WordWarpDocument, scale = 1): RenderResult {
+    const renderScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+    const width = Math.max(1, Math.round(document.canvas.width * renderScale));
+    const height = Math.max(1, Math.round(document.canvas.height * renderScale));
+    const widthScale = width / document.canvas.width;
+    resizeCanvas(this.target, width, height);
+    resizeCanvas(this.staging, width, height);
+    const result = renderDocument2d(this.stagingContext, document, { scale: widthScale });
     if (this.presenter) {
       this.presenter.present(this.staging);
     } else if (this.fallbackContext) {

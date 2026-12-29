@@ -21,6 +21,7 @@ import {
 import { applyMatrix, invertMatrix } from '../geometry/matrix';
 import type { Element as DocumentElement, Point, Transform, WordWarpDocument } from '../model/types';
 import { PreviewRenderer } from '../render/preview';
+import { previewRasterScale } from '../render/preview-scale';
 import { ensureFontsForDocument } from '../text/fonts';
 
 /** What a drag is doing, for the history entry it opens. */
@@ -48,6 +49,8 @@ interface DragState {
   frame: ElementFrame;
   transform: Transform;
   pointerStart: Point;
+  /** Artboard rectangle in client coordinates, read once when the gesture opens. */
+  rect: DOMRect;
   /**
    * What closes this gesture's history entry, taken when it opened. Held here rather than read
    * from props at the end so an unmount mid-drag can still close it with the right callback.
@@ -78,6 +81,8 @@ export function DocumentCanvas({
   const deferredDocument = useDeferredValue(document);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<DragState | null>(null);
+  const pendingMoveRef = useRef<{ pointer: Point; shiftKey: boolean } | null>(null);
+  const moveFrameRef = useRef<number | null>(null);
   const renderedRef = useRef(onRendered);
   const rendererErrorRef = useRef(onRendererError);
   useLayoutEffect(() => { renderedRef.current = onRendered; }, [onRendered]);
@@ -129,6 +134,9 @@ export function DocumentCanvas({
   // and the store refuses to undo while one is open -- so the editor would come back with its
   // history frozen. The capture goes with the removed node on its own.
   useEffect(() => () => {
+    if (moveFrameRef.current !== null) cancelAnimationFrame(moveFrameRef.current);
+    moveFrameRef.current = null;
+    pendingMoveRef.current = null;
     const drag = dragRef.current;
     if (!drag) return;
     dragRef.current = null;
@@ -137,6 +145,9 @@ export function DocumentCanvas({
 
   useEffect(() => {
     if (interactionEnabled || !dragRef.current) return;
+    if (moveFrameRef.current !== null) cancelAnimationFrame(moveFrameRef.current);
+    moveFrameRef.current = null;
+    pendingMoveRef.current = null;
     const drag = dragRef.current;
     dragRef.current = null;
     if (canvasRef.current?.hasPointerCapture(drag.pointerId)) canvasRef.current.releasePointerCapture(drag.pointerId);
@@ -172,7 +183,16 @@ export function DocumentCanvas({
       if (ran) return;
       ran = true;
       try {
-        const result = rendererRef.current?.render(deferredDocument);
+        const canvas = canvasRef.current;
+        const cssWidth = layoutWidth > 0 ? layoutWidth : canvas?.clientWidth ?? 0;
+        const scale = previewRasterScale(
+          cssWidth,
+          zoom,
+          window.devicePixelRatio || 1,
+          deferredDocument.canvas.width,
+          deferredDocument.canvas.height,
+        );
+        const result = rendererRef.current?.render(deferredDocument, scale);
         if (!result) return;
         setFrames(Object.fromEntries(result.elementFrames));
         setError(null);
@@ -189,7 +209,7 @@ export function DocumentCanvas({
       cancelAnimationFrame(frame);
       clearTimeout(fallback);
     };
-  }, [deferredDocument, fontsReady]);
+  }, [deferredDocument, fontsReady, layoutWidth, zoom]);
 
   const selectedElement = document.elements.find((element) => element.id === selectedElementId);
   const selectedFrame = selectedElementId ? frames[selectedElementId] : undefined;
@@ -198,15 +218,37 @@ export function DocumentCanvas({
     ? document.canvas.width / (layoutWidth * zoom)
     : 1;
 
-  const canvasPoint = (event: { clientX: number; clientY: number }): Point => {
-    const canvas = canvasRef.current;
-    if (!canvas) return [0, 0];
-    const rectangle = canvas.getBoundingClientRect();
-    if (rectangle.width === 0 || rectangle.height === 0) return [0, 0];
+  const pointInCanvas = (
+    event: { clientX: number; clientY: number },
+    rectangle: DOMRect | null,
+  ): Point => {
+    if (!rectangle || rectangle.width === 0 || rectangle.height === 0) return [0, 0];
     return [
       ((event.clientX - rectangle.left) / rectangle.width) * document.canvas.width,
       ((event.clientY - rectangle.top) / rectangle.height) * document.canvas.height,
     ];
+  };
+
+  const canvasPoint = (event: { clientX: number; clientY: number }): Point =>
+    pointInCanvas(event, canvasRef.current?.getBoundingClientRect() ?? null);
+
+  const applyDrag = (drag: DragState, pointer: Point, shiftKey: boolean) => {
+    const context: DragContext = {
+      frame: drag.frame,
+      transform: drag.transform,
+      pointerStart: drag.pointerStart,
+      constrain: shiftKey,
+    };
+    onTransform?.(
+      drag.elementId,
+      drag.handle ? dragHandle(drag.handle, context, pointer) : dragMove(context, pointer),
+    );
+  };
+
+  const cancelScheduledMove = () => {
+    if (moveFrameRef.current !== null) cancelAnimationFrame(moveFrameRef.current);
+    moveFrameRef.current = null;
+    pendingMoveRef.current = null;
   };
 
   const beginDrag = (
@@ -219,6 +261,8 @@ export function DocumentCanvas({
     // A second finger must not take over a gesture that is already running: replacing the drag
     // would strand the first pointer's transaction open, and an open transaction blocks undo.
     if (!interactionEnabled || !frame || !canvas || !onTransform || element.locked || dragRef.current) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
     // Captured on the canvas even when the drag started on a handle, because the canvas is the one
     // node in here that cannot go away mid-gesture. A handle can: shrink an element past the width
     // its edge handles need and `handleFits` drops the very handle under the pointer, which would
@@ -227,13 +271,15 @@ export function DocumentCanvas({
     // never reach `endDrag` at all, leaving the transaction open and every later drag refused by
     // the guard above. Capturing here means the handles' lifetime stops mattering.
     canvas.setPointerCapture(event.pointerId);
+    cancelScheduledMove();
     dragRef.current = {
       pointerId: event.pointerId,
       elementId: element.id,
       handle,
       frame,
       transform: element.transform,
-      pointerStart: canvasPoint(event),
+      pointerStart: pointInCanvas(event, rect),
+      rect,
       finish: onTransformEnd,
     };
     onTransformStart?.(element.id, handle ? gestureOf(handle) : 'move');
@@ -242,25 +288,40 @@ export function DocumentCanvas({
   const continueDrag = (event: ReactPointerEvent<SVGElement | HTMLCanvasElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    const context: DragContext = {
-      frame: drag.frame,
-      transform: drag.transform,
-      pointerStart: drag.pointerStart,
-      constrain: event.shiftKey,
+    // Read the pointer once per event, but hand the renderer only the latest position at most
+    // once per animation frame. High-rate mice and pens would otherwise run Immer, React and the
+    // effect stack several times between two paints; the intermediate positions are never shown.
+    pendingMoveRef.current = {
+      pointer: pointInCanvas(event, drag.rect),
+      shiftKey: event.shiftKey,
     };
-    const pointer = canvasPoint(event);
-    onTransform?.(
-      drag.elementId,
-      drag.handle ? dragHandle(drag.handle, context, pointer) : dragMove(context, pointer),
-    );
+    if (moveFrameRef.current !== null) return;
+    moveFrameRef.current = requestAnimationFrame(() => {
+      moveFrameRef.current = null;
+      const current = dragRef.current;
+      const pending = pendingMoveRef.current;
+      pendingMoveRef.current = null;
+      if (!current || !pending) return;
+      applyDrag(current, pending.pointer, pending.shiftKey);
+    });
   };
 
-  const endDrag = (event: ReactPointerEvent<SVGElement | HTMLCanvasElement>) => {
+  const endDrag = (
+    event: ReactPointerEvent<SVGElement | HTMLCanvasElement>,
+    applyPending: boolean,
+  ) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    if (moveFrameRef.current !== null) cancelAnimationFrame(moveFrameRef.current);
+    moveFrameRef.current = null;
+    const pending = pendingMoveRef.current;
+    pendingMoveRef.current = null;
     // No explicit release: this only runs from pointerup and pointercancel, and the spec has the
     // user agent release capture immediately after firing either of them.
     dragRef.current = null;
+    // A pointerup can arrive before the queued frame ran; commit the release position rather
+    // than dropping the last few pixels of the drag.
+    if (applyPending && pending) applyDrag(drag, pending.pointer, pending.shiftKey);
     drag.finish?.();
   };
 
@@ -280,8 +341,6 @@ export function DocumentCanvas({
     >
       <canvas
         ref={canvasRef}
-        width={document.canvas.width}
-        height={document.canvas.height}
         aria-label={`Transparent ${document.canvas.width} by ${document.canvas.height} composition with ${document.elements.length} elements`}
         onPointerDown={(event) => {
           // A gesture in flight owns the canvas. Capture only redirects the pointer that opened
@@ -297,9 +356,9 @@ export function DocumentCanvas({
           if (selected) beginDrag(event, selected, null);
         }}
         onPointerMove={continueDrag}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
-        onLostPointerCapture={endDrag}
+        onPointerUp={(event) => endDrag(event, true)}
+        onPointerCancel={(event) => endDrag(event, false)}
+        onLostPointerCapture={(event) => endDrag(event, false)}
       />
       <svg
         className="selection-overlay"
