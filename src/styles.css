@@ -1513,7 +1513,9 @@ button:disabled {
   display: flex;
   overflow-x: auto;
   gap: 12px;
+  margin: 0;
   padding: 4px 2px;
+  list-style: none;
 }
 
 .layer-item {
@@ -2227,4 +2229,41 @@ button:disabled {
     :where(.wh-controls) :where(button, input, textarea, select) { border: 1px solid ButtonText }
     :where(.wh-controls) :where(button, input, textarea, select):disabled { color: GrayText; border-color: GrayText }
   }
+}
+
+/* Keyboard users can jump straight past the preset gallery to the editor, canvas or export.
+   The container is fixed so it adds no grid row to the shell; its links stay off screen until
+   focused. */
+.skip-links {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 100;
+}
+
+.skip-links a {
+  position: fixed;
+  top: -100px;
+  left: 12px;
+  z-index: 100;
+  padding: 12px 18px;
+  border: 3px solid #fff;
+  border-radius: 999px;
+  color: #053c46;
+  font-size: 15px;
+  font-weight: 800;
+  text-decoration: none;
+  background: var(--yellow);
+  box-shadow: 0 8px 20px rgb(0 0 0 / 45%);
+}
+
+.skip-links a:focus {
+  top: 12px;
+  outline: 3px solid var(--yellow);
+  outline-offset: 2px;
+}
+
+.render-artboard canvas:focus-visible {
+  outline: 4px solid var(--yellow);
+  outline-offset: 4px;
 }
