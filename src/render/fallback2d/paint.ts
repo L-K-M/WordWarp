@@ -55,7 +55,10 @@ export function createPaintStyle(context: TextContext, paint: Paint, bounds: Bou
     const radians = ((paint.angle - 90) * Math.PI) / 180;
     const centerX = bounds.x + bounds.width / 2;
     const centerY = bounds.y + bounds.height / 2;
-    const radius = Math.hypot(bounds.width, bounds.height) / 2;
+    // A ramp is a linear gradient over its palette, so it uses the same projection span as one.
+    // The diagonal span left a vertical ramp on a wide word sampling only the middle of its
+    // profile, cropping the bright and dark bands that make a metallic palette read as metal.
+    const radius = (Math.abs(Math.cos(radians)) * bounds.width + Math.abs(Math.sin(radians)) * bounds.height) * 0.5;
     const dx = Math.cos(radians) * radius;
     const dy = Math.sin(radians) * radius;
     const gradient = context.createLinearGradient(centerX - dx, centerY - dy, centerX + dx, centerY + dy);
