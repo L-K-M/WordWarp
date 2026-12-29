@@ -1,7 +1,7 @@
 import { expandBounds, roundOutBounds, unionBounds, type Bounds } from '../geometry/bounds';
 import type { TextContext } from '../text/layout';
 import type { WordWarpDocument } from '../model/types';
-import { effectStackReach, measureElement } from '../render/fallback2d/renderer';
+import { effectContributesPixels, effectStackReach, measureElement } from '../render/fallback2d/renderer';
 
 export function getExportBounds(document: WordWarpDocument, context: TextContext): Bounds {
   const fullCanvas: Bounds = { x: 0, y: 0, width: document.canvas.width, height: document.canvas.height };
@@ -10,6 +10,12 @@ export function getExportBounds(document: WordWarpDocument, context: TextContext
   let content: Bounds | null = null;
   for (const element of document.elements) {
     if (!element.visible || element.opacity <= 0) continue;
+    // A shadow that extends to the canvas edge is defined in canvas coordinates, not around the
+    // element. Cropping to the artwork plus its reach would turn that diagonal into a huge box
+    // around the word (and cut the shadow before the real canvas edge), so keep the whole canvas.
+    if (element.effects.some((effect) => (
+      effect.kind === 'longShadow' && effect.length === 'toEdge' && effectContributesPixels(effect)
+    ))) return fullCanvas;
     let bounds = measureElement(context, element);
     if (!bounds) continue;
     const reach = effectStackReach(bounds, element.effects, document.canvas);
