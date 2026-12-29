@@ -5,7 +5,7 @@ import { createEffect, EFFECT_KINDS, type EffectKind } from '../effects/defaults
 import {
   MAX_GRADIENT_STOPS, MIN_GRADIENT_STOPS, toGradientPaint, toSolidPaint, withAddedStop, withRemovedStop,
 } from '../effects/paint-edit';
-import { downloadAnimation, exportAnimation } from '../export/animation';
+import { downloadAnimation, exportAnimation, isExportCancelled } from '../export/animation';
 import { exportErrorMessage } from '../export/errors';
 import { downloadPng, exportPng } from '../export/png';
 import { createDefaultDocument, createDefaultTextElement, createStampElement, STAMP_LABELS } from '../model/defaults';
@@ -76,6 +76,7 @@ export function App() {
   const [exportFormat, setExportFormat] = useState<ExportFormat>('png');
   const [exportScale, setExportScale] = useState(2);
   const [exportProgress, setExportProgress] = useState(0);
+  const [exportPhase, setExportPhase] = useState<'rendering' | 'encoding' | null>(null);
   const [playRequested, setPlayRequested] = useState(false);
   const [animationTime, setAnimationTime] = useState(0);
   const [isHydrated, setIsHydrated] = useState(false);
@@ -84,6 +85,7 @@ export function App() {
   const [isUpdating, setIsUpdating] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const animationTimeRef = useRef(0);
+  const exportAbortRef = useRef<AbortController | null>(null);
   const autosaveRef = useRef<AutosaveController | null>(null);
   const pendingSearchFocus = useRef(false);
   const stampButtonRef = useRef<HTMLButtonElement>(null);
@@ -771,8 +773,11 @@ export function App() {
 
   const handleExport = async () => {
     if (isExporting) return;
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
     setIsExporting(true);
     setExportProgress(0);
+    setExportPhase(exportFormat === 'png' ? null : 'rendering');
     try {
       if (exportFormat === 'png') {
         const result = await exportPng(document, exportScale);
@@ -783,6 +788,8 @@ export function App() {
           format: exportFormat,
           scale: exportScale,
           onProgress: setExportProgress,
+          onPhase: setExportPhase,
+          signal: controller.signal,
         });
         downloadAnimation(result);
         // A frame rate the budget lowered is still a successful export, but it is not the export
@@ -800,11 +807,17 @@ export function App() {
         }
       }
     } catch (error) {
-      pushToast(exportErrorMessage(error), 'error');
+      if (!isExportCancelled(error)) pushToast(exportErrorMessage(error), 'error');
     } finally {
+      if (exportAbortRef.current === controller) exportAbortRef.current = null;
       setIsExporting(false);
       setExportProgress(0);
+      setExportPhase(null);
     }
+  };
+
+  const cancelExport = () => {
+    exportAbortRef.current?.abort();
   };
 
   const handleShare = async () => {
@@ -950,7 +963,13 @@ export function App() {
             <option value={4}>4x</option>
           </select>
           <button className="export-button orb orb-lg orb-sun" type="button" onClick={() => void handleExport()} disabled={isExporting}>
-            {isExporting ? `${Math.round(exportProgress * 100)}%` : `Export ${exportFormat.toUpperCase()}`} <span aria-hidden="true">✦</span>
+            {isExporting
+              ? exportFormat === 'png'
+                ? 'Exporting…'
+                : exportPhase === 'encoding'
+                  ? 'Encoding…'
+                  : `${Math.round(exportProgress * 100)}%`
+              : `Export ${exportFormat.toUpperCase()}`} <span aria-hidden="true">✦</span>
           </button>
           <a className="licenses-link" href={`${import.meta.env.BASE_URL}licenses/index.html`} target="_blank" rel="noopener">Licenses</a>
         </div>
@@ -1437,21 +1456,52 @@ export function App() {
         </div>
       </footer>
 
-      <div className="toast-region" role="status" aria-live="polite">
-        {toasts.map((toast) => (
-          <button
-            key={toast.id}
-            type="button"
-            className={`toast toast-${toast.tone}`}
-            onClick={() => dismissToast(toast.id)}
-            onMouseEnter={() => holdToast(toast.id)}
-            onMouseLeave={() => resumeToast(toast.id, toast.tone)}
-            onFocus={() => holdToast(toast.id)}
-            onBlur={() => resumeToast(toast.id, toast.tone)}
-          >
-            {toast.message}
-          </button>
-        ))}
+      <div className="toast-region">
+        {isExporting && (
+          <div className="export-status">
+            <div className="export-status-header">
+              <strong>
+                {exportFormat === 'png'
+                  ? 'Exporting PNG…'
+                  : exportPhase === 'encoding'
+                    ? `Encoding ${exportFormat.toUpperCase()}…`
+                    : `Exporting ${exportFormat.toUpperCase()} ${Math.round(exportProgress * 100)}%`}
+              </strong>
+              <span>{exportScale}x</span>
+            </div>
+            <div
+              className={`export-status-bar${exportFormat === 'png' ? ' indeterminate' : ''}`}
+              role="progressbar"
+              aria-label="Export progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={exportFormat === 'png' ? undefined : Math.round(exportProgress * 100)}
+            >
+              <span style={exportFormat === 'png' ? undefined : { width: `${Math.round(exportProgress * 100)}%` }} />
+            </div>
+            {exportFormat !== 'png' && (
+              <button className="orb orb-xs orb-cherry" type="button" onClick={cancelExport}>Cancel export</button>
+            )}
+          </div>
+        )}
+        {toasts.length > 0 && (
+          <div className="toast-list" role="status" aria-live="polite">
+            {toasts.map((toast) => (
+              <button
+                key={toast.id}
+                type="button"
+                className={`toast toast-${toast.tone}`}
+                onClick={() => dismissToast(toast.id)}
+                onMouseEnter={() => holdToast(toast.id)}
+                onMouseLeave={() => resumeToast(toast.id, toast.tone)}
+                onFocus={() => holdToast(toast.id)}
+                onBlur={() => resumeToast(toast.id, toast.tone)}
+              >
+                {toast.message}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       {serviceWorkerUpdate && (
         <div className="update-banner" role="status">
