@@ -3,7 +3,7 @@ import { layoutText, type LaidOutText, type TextContext } from '../../text/layou
 import type {
   BlendMode, Effect, Element, FillEffect, PathData, ShapeElement, TextElement, WordWarpDocument,
 } from '../../model/types';
-import { expandBounds, intersectBounds, roundOutBounds, type Bounds } from '../../geometry/bounds';
+import { expandBounds, intersectBounds, roundOutBounds, unionBounds, type Bounds } from '../../geometry/bounds';
 import type { RenderResult, RenderViewport } from '../contracts';
 import { PIXELATE_DEFAULT_SIZE, renderEffectStack, textureOverlayReach } from '../effects/cpu-effects';
 import { shapeOutline } from '../../geometry/stamps';
@@ -91,7 +91,7 @@ function drawTextElement(
   const transformedBounds = transformBounds(warpedBounds, matrix);
   const reach = effectStackReach(transformedBounds, element.effects, effectViewport);
   const fullRenderBounds = roundOutBounds(expandBounds(transformedBounds, reach));
-  const renderBounds = intersectBounds(fullRenderBounds, viewport);
+  const renderBounds = effectFaceBounds(transformedBounds, fullRenderBounds, viewport, reach);
   result.elementFrames.set(element.id, { local: warpedBounds, matrix });
   if (!renderBounds) return;
   // The glyph source must be rasterised at the export scale. Rendering it at logical size and
@@ -163,6 +163,28 @@ interface CompositeOptions {
   globalLight: { angle: number; altitude: number };
   renderBounds: Bounds;
   fullRenderBounds: Bounds;
+}
+
+/**
+ * The surface an element's effects are evaluated on.
+ *
+ * Clipping the face to the viewport before effects run turns the canvas border into an artificial
+ * glyph edge: the distance field sees opaque pixels stopping at the border and paints a stroke or
+ * bevel along the cut. Keep a margin of source coverage around the visible part of the element,
+ * bounded by the element's own bounds so a huge element or a to-edge shadow does not allocate a
+ * full-canvas margin. The destination canvas still clips the composite to the viewport.
+ */
+function effectFaceBounds(
+  elementBounds: Bounds,
+  fullRenderBounds: Bounds,
+  viewport: RenderViewport,
+  reach: number,
+): Bounds | null {
+  const visible = intersectBounds(fullRenderBounds, viewport);
+  if (!visible) return null;
+  const source = intersectBounds(elementBounds, expandBounds(visible, reach));
+  if (!source) return visible;
+  return roundOutBounds(unionBounds(visible, source) ?? visible);
 }
 
 /**
@@ -255,7 +277,7 @@ function drawShapeElement(
   const transformedBounds = transformBounds(localBounds, matrix);
   const reach = effectStackReach(transformedBounds, element.effects, effectViewport);
   const fullRenderBounds = roundOutBounds(expandBounds(transformedBounds, reach));
-  const renderBounds = intersectBounds(fullRenderBounds, viewport);
+  const renderBounds = effectFaceBounds(transformedBounds, fullRenderBounds, viewport, reach);
   result.elementFrames.set(element.id, { local: localBounds, matrix });
   if (!renderBounds) return;
 
