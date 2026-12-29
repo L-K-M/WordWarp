@@ -6,6 +6,7 @@ import type {
 import { expandBounds, intersectBounds, roundOutBounds, type Bounds } from '../../geometry/bounds';
 import type { RenderResult, RenderViewport } from '../contracts';
 import { PIXELATE_DEFAULT_SIZE, renderEffectStack, textureOverlayReach } from '../effects/cpu-effects';
+import { alphaChannel } from '../effects/fields';
 import { shapeOutline } from '../../geometry/stamps';
 import { createCanvasSurface, get2dContext, type CanvasSurface } from '../surface';
 import { createPaintStyle } from './paint';
@@ -116,32 +117,18 @@ function drawTextElement(
     (-layout.bounds.y * sourceHeight) / layout.bounds.height,
   );
   configureLayoutContext(sourceContext, layout);
-  const fills = element.effects.filter(
-    (effect): effect is FillEffect => effect.enabled && effect.kind === 'fill',
-  );
-
-  if (fills.length === 0) {
-    sourceContext.globalAlpha = 1;
-    sourceContext.globalCompositeOperation = 'source-over';
-    sourceContext.fillStyle = '#ffffff';
-    drawLines(sourceContext, layout);
-  } else {
-    for (const fill of fills) {
-      sourceContext.globalAlpha = fill.opacity;
-      sourceContext.globalCompositeOperation = mapBlendMode(fill.blendMode);
-      sourceContext.fillStyle = createPaintStyle(sourceContext, fill.paint, layout.bounds);
-      drawLines(sourceContext, layout);
-    }
-  }
-
   const faceWidth = Math.max(1, Math.ceil(renderBounds.width * scale));
   const faceHeight = Math.max(1, Math.ceil(renderBounds.height * scale));
   const face = createCanvasSurface(faceWidth, faceHeight);
   const faceContext = get2dContext(face);
   faceContext.setTransform(scale, 0, 0, scale, -renderBounds.x * scale, -renderBounds.y * scale);
   applyCanvasMatrix(faceContext, matrix);
-  drawWarpedSurface(faceContext, source, layout.bounds, element.warp);
-  compositeFace(context, element, face, {
+  const coverage = paintFace(
+    sourceContext, faceContext, layout.bounds, element.effects,
+    () => drawLines(sourceContext, layout),
+    () => drawWarpedSurface(faceContext, source, layout.bounds, element.warp),
+  );
+  compositeFace(context, element, face, coverage, {
     scale, viewport, effectViewport, globalLight, renderBounds, fullRenderBounds,
   });
   if (element.warp.keepUpright && element.warp.kind !== 'none') {
@@ -165,29 +152,68 @@ interface CompositeOptions {
   fullRenderBounds: Bounds;
 }
 
+/** Clear the full bitmap without disturbing its layout or warp transform. */
+function clearSurface(context: TextContext): void {
+  context.save();
+  context.resetTransform();
+  context.clearRect(0, 0, context.canvas.width, context.canvas.height);
+  context.restore();
+}
+
 /**
- * Run the effect stack over a painted face and composite the result into the document.
- *
- * Everything from here on is indifferent to what drew the face, because the effect stack works
- * from the face's alpha channel and nothing else. That is why a stamp needs no effect code of its
- * own: give this function a filled outline instead of a warped word and every fill, stroke, bevel,
- * glow, shadow, texture and post pass in the library applies to it unchanged -- and so does every
- * preset built out of them.
+ * Paint the visible fills and return the shape coverage needed by the effect stack.
+ * Text goes through its warp for both passes. Stamps draw directly into the face.
+ * Reuse the same surfaces so a translucent fill needs only the extra alpha plane.
  */
+function paintFace(
+  source: TextContext,
+  face: TextContext,
+  bounds: Bounds,
+  effects: Effect[],
+  draw: () => void,
+  warp?: () => void,
+): Uint8Array | undefined {
+  const fills = effects.filter(
+    (effect): effect is FillEffect => effect.kind === 'fill' && effectContributesPixels(effect),
+  );
+  const needsCoverage = effects.some((effect) => effect.kind !== 'fill' && effectContributesPixels(effect));
+  const fill = fills[0];
+  // One opaque paint already has exactly the antialiased geometry of a single draw.
+  const usePaintedAlpha = fills.length === 1 && fill?.opacity === 1 && (
+    (fill.paint.kind === 'solid' && fill.paint.color[3] === 1) ||
+    (fill.paint.kind === 'gradient' && fill.paint.gradient.stops.every((stop) => stop.color[3] === 1))
+  );
+  const readCoverage = () => alphaChannel(face.getImageData(0, 0, face.canvas.width, face.canvas.height).data);
+  let coverage: Uint8Array | undefined;
+  if (needsCoverage && !usePaintedAlpha) {
+    source.fillStyle = '#fff';
+    draw();
+    warp?.();
+    coverage = readCoverage();
+    clearSurface(source);
+    if (source !== face) clearSurface(face);
+  }
+
+  for (const paint of fills) {
+    source.globalAlpha = paint.opacity;
+    source.globalCompositeOperation = mapBlendMode(paint.blendMode);
+    source.fillStyle = createPaintStyle(source, paint.paint, bounds);
+    draw();
+  }
+  if (fills.length) warp?.();
+  return needsCoverage && usePaintedAlpha ? readCoverage() : coverage;
+}
+
 function compositeFace(
   context: TextContext,
   element: Element,
   face: CanvasSurface,
+  coverage: Uint8Array | undefined,
   options: CompositeOptions,
 ): void {
   const { scale, viewport, effectViewport, globalLight, renderBounds, fullRenderBounds } = options;
-  // A fill is already on the face, so a stack of nothing but fills has no work left to do. Running
-  // the stack anyway would copy the surface for no reason on the commonest case there is.
-  const hasEffects = element.effects.some(
-    (effect) => effectContributesPixels(effect) && effect.kind !== 'fill',
-  );
-  const rendered = hasEffects
-    ? renderEffectStack(face, element.effects, {
+  const rendered = coverage
+    ? renderEffectStack(face, coverage, element.effects, {
       scale,
       globalLight,
       originX: Math.round((renderBounds.x - fullRenderBounds.x) * scale),
@@ -267,31 +293,11 @@ function drawShapeElement(
   faceContext.setTransform(scale, 0, 0, scale, -renderBounds.x * scale, -renderBounds.y * scale);
   applyCanvasMatrix(faceContext, matrix);
   const outline = shapeOutline(element);
-  const fills = element.effects.filter(
-    (effect): effect is FillEffect => effect.enabled && effect.kind === 'fill',
-  );
-
-  // An unfilled face still has to be opaque white, not empty: the effect stack reads coverage from
-  // alpha, so a stamp carrying only a stroke or a bevel needs a silhouette for them to work from.
-  if (fills.length === 0) {
-    faceContext.globalAlpha = 1;
-    faceContext.globalCompositeOperation = 'source-over';
-    faceContext.fillStyle = '#ffffff';
+  const coverage = paintFace(faceContext, faceContext, localBounds, element.effects, () => {
     tracePath(faceContext, outline);
     faceContext.fill();
-  } else {
-    for (const fill of fills) {
-      faceContext.globalAlpha = fill.opacity;
-      faceContext.globalCompositeOperation = mapBlendMode(fill.blendMode);
-      // Paints are built in the element's own box, so a gradient is laid out across the stamp and
-      // then carried by the matrix -- rotating the stamp rotates its gradient with it.
-      faceContext.fillStyle = createPaintStyle(faceContext, fill.paint, localBounds);
-      tracePath(faceContext, outline);
-      faceContext.fill();
-    }
-  }
-
-  compositeFace(context, element, face, {
+  });
+  compositeFace(context, element, face, coverage, {
     scale, viewport, effectViewport, globalLight, renderBounds, fullRenderBounds,
   });
 }

@@ -31,14 +31,12 @@ interface EffectOptions {
 
 export function renderEffectStack(
   face: CanvasSurface,
+  faceAlpha: Uint8Array,
   effects: Effect[],
   options: EffectOptions,
 ): CanvasSurface {
   const width = face.width;
   const height = face.height;
-  const faceContext = get2dContext(face, true);
-  const faceImage = faceContext.getImageData(0, 0, width, height);
-  const faceAlpha = alphaChannel(faceImage.data);
   const output = createCanvasSurface(width, height);
   const outputContext = get2dContext(output, true);
   let distance: Float32Array | null = null;
