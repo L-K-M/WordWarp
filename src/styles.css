@@ -2228,3 +2228,12 @@ button:disabled {
     :where(.wh-controls) :where(button, input, textarea, select):disabled { color: GrayText; border-color: GrayText }
   }
 }
+
+/* Alignment guides shown while dragging an element near an edge or centre line. */
+.selection-overlay .snap-guide {
+  stroke: var(--yellow);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
