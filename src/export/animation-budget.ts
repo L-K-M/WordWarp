@@ -2,9 +2,10 @@
  * How much raw RGBA an animated export may hold at once.
  *
  * Frames cannot be handed off as they are produced. APNG quantises across the whole sequence, so
- * `UPNG.encode` needs every frame before it can start, and both formats go to the encode worker in
- * one message. Peak memory is therefore `width * height * 4 * frameCount`, and because the export
- * scale multiplies both dimensions it grows with the square of the chosen resolution.
+ * `UPNG.encode` needs every frame before it can start, and both formats keep the rendered frames
+ * inside the animation worker until encoding finishes. Peak memory is therefore
+ * `width * height * 4 * frameCount`, and because the export scale multiplies both dimensions it
+ * grows with the square of the chosen resolution.
  *
  * 256 MB is set against what the encoders add rather than against a tab's whole headroom: the
  * frames transfer into the worker without a copy, but UPNG and gifenc then build their own buffers
