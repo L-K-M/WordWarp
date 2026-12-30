@@ -230,7 +230,7 @@ test.describe('canvas viewport gestures', () => {
     );
 
     const runPinch = async (withGestures: boolean) => {
-      await page.getByRole('button', { name: '100%', exact: true }).click();
+      await page.getByRole('button', { name: 'Reset', exact: true }).click();
       await expect.poll(async () => (await viewportState(page)).zoom).toBe('100%');
       const box = await artboardBox(page);
       const cx = box.x + box.width / 2;

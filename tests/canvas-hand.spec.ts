@@ -107,7 +107,7 @@ test('commits the queued move when pointer capture is lost', async ({ page }, te
     const pointerId = testWindow.__dragPointerId;
     target.dispatchEvent(new PointerEvent('pointermove', {
       bubbles: true, pointerId, pointerType: 'mouse', isPrimary: true, buttons: 1,
-      clientX: x, clientY: y,
+      clientX: x, clientY: y, altKey: true,
     }));
     target.dispatchEvent(new PointerEvent('lostpointercapture', { bubbles: true, pointerId }));
   }, { x: centreX + 60, y: centreY });

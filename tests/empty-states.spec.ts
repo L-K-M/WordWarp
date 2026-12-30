@@ -97,11 +97,11 @@ test.describe('productive empty states', () => {
   test('hidden layers are never styled from the rack with no selection', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('./');
-    await page.getByRole('button', { name: 'Hide WordWarp' }).click();
+    await page.getByRole('button', { name: 'WordWarp visible' }).click();
     await deselect(page);
     await page.getByRole('button', { name: 'Gold Bar' }).click();
     await expect(page.getByText('Select an unlocked layer to apply this style')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Show WordWarp' })).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByRole('button', { name: 'WordWarp visible' })).toHaveAttribute('aria-pressed', 'false');
   });
 
   test('new text lands at the centre of a small canvas with a wrapped offset', async ({ page }) => {
