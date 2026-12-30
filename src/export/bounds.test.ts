@@ -26,22 +26,34 @@ describe('export bounds', () => {
     const document = shadowDocument();
     const bounds = getExportBounds(document, context);
 
-    // The preview clips the shadow to the 1200 x 630 canvas, so the cropped export is the canvas
-    // plus the document's normal 48 px export padding, not a canvas diagonal added to all sides.
-    expect(bounds).toEqual({ x: -48, y: -48, width: 1296, height: 726 });
-    expect(validateExportSize(bounds, 2)).toEqual({ width: 2592, height: 1452 });
+    // The preview clips the shadow to the 1200 x 630 canvas, and the picture itself is that
+    // rectangle: no export padding, because the shadow is meant to reach the picture edge.
+    expect(bounds).toEqual({ x: 0, y: 0, width: 1200, height: 630 });
+    expect(validateExportSize(bounds, 1)).toEqual({ width: 1200, height: 630 });
+    expect(validateExportSize(bounds, 2)).toEqual({ width: 2400, height: 1260 });
   });
 
-  it('still lets other effects and layers extend past the canvas', () => {
+  it('keeps the padded reach of other layers alongside the unpadded canvas', () => {
     const document = shadowDocument();
-    const other = createStampElement('heart', [1300, 315]);
+    const other = createStampElement('diamond', [1300, 315]);
     const glow = createEffect('outerGlow');
     glow.size = 60;
     other.effects.push(glow);
     document.elements.push(other);
 
     const bounds = getExportBounds(document, context);
-    expect(bounds.x + bounds.width).toBeGreaterThan(document.canvas.width + 48);
+    // The other layer's box ends at 1450 including its 60 px glow; the normal 48 px export padding
+    // still applies to it, so the picture extends to 1498 while its top and bottom stay the canvas.
+    expect(bounds).toEqual({ x: 0, y: 0, width: 1498, height: 630 });
+  });
+
+  it('applies export padding to other layers even without extra effects', () => {
+    const document = shadowDocument();
+    document.elements.push(createStampElement('diamond', [1300, 315]));
+
+    const bounds = getExportBounds(document, context);
+    // The diamond's 5 px stroke reaches 1395; padding takes it to 1443, past the canvas edge.
+    expect(bounds).toEqual({ x: 0, y: 0, width: 1443, height: 630 });
   });
 
   it('does not clip ordinary elements that have no edge shadow', () => {
