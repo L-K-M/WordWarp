@@ -298,9 +298,13 @@ internal class EngineSession(private val context: Context, private var resumed: 
                     val id = event.optString("id").takeIf { it.isNotEmpty() }
                     if (id == null || id == exportId) finishExport()
                     if (id == restoreId || (id == null && restoreId != null)) {
+                        val reason = event.optString("message", context.getString(R.string.invalid_bridge))
+                        // `startup` is still true only for the document the last session left.
+                        val fromLastSession = startup
                         restoreId = null; restoreCallback = null; ready = true; startup = false
                         val failure = restoreFailure; restoreFailure = null
-                        failure?.invoke(event.optString("message", context.getString(R.string.invalid_bridge)))
+                        failure?.invoke(reason)
+                        if (fromLastSession) keepRefusedSnapshot(reason)
                     }
                     if (id != null) documentCallbacks.remove(id)
                     pendingFields.clear(); pendingTexts.clear(); inspector = latestInspector; text = acknowledgedText
@@ -406,6 +410,25 @@ internal class EngineSession(private val context: Context, private var resumed: 
         if (!draft.isNull("text")) updateText(draft.getString("text"))
         draft.optJSONObject("fields")?.let { fields -> fields.keys().forEach { key -> setField(key, fields.get(key)) } }
         completeStartupOperation()
+    }
+    /**
+     * The canvas would not open the document the last session left, for example because it has more
+     * layers than the editor supports. The first edit saves a new one over that snapshot, so keep a
+     * copy beside it first, replacing an older one, and say where it is. The copy is queued ahead of
+     * every later save: both go through the same serial executor.
+     */
+    private fun keepRefusedSnapshot(reason: String) {
+        storage.execute {
+            val kept = try {
+                File(context.filesDir, snapshot.baseFile.nameWithoutExtension + "-refused.json").let { target ->
+                    snapshot.openRead().use { input -> target.outputStream().use { input.copyTo(it) } }
+                    target.name
+                }
+            } catch (_: Exception) { null }
+            handler.post {
+                if (!disposed) notice = (reason + if (kept == null) "" else " Your unsaved document was not opened. It was kept as $kept in this app's files.").take(1000)
+            }
+        }
     }
     private fun finishExport() { exporting = false; exportId = null; exportCallback = null; handler.removeCallbacks(exportTimeout) }
     private fun fail(message: String) { fatalError = message; ready = false; bridgeReady = false; pendingFields.clear(); pendingTexts.clear(); finishExport(); handler.removeCallbacks(startupTimeout) }

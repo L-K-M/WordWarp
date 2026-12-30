@@ -256,7 +256,8 @@ struct FullStudioView: View {
         HStack(spacing: 8) {
             if model.isExporting { ProgressView(value: model.exportProgress).frame(width: 65) }
             else { Image(systemName: model.errorMessage == nil ? "checkmark.circle" : "exclamationmark.triangle").foregroundStyle(.secondary) }
-            Text(model.errorMessage ?? model.status).lineLimit(2)
+            // A long message, such as where a kept document is, is cut off here and whole in the tooltip.
+            Text(model.errorMessage ?? model.status).lineLimit(2).help(model.errorMessage ?? model.status)
             Spacer()
             if !model.canvasSize.isEmpty { Text(model.canvasSize).monospacedDigit().foregroundStyle(.secondary) }
         }.font(.caption).padding(.horizontal, 14).padding(.vertical, 8).background(.bar).accessibilityElement(children: .combine)

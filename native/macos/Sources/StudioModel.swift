@@ -51,6 +51,8 @@ final class StudioModel: NSObject, ObservableObject, WKNavigationDelegate {
     private var pendingOpenURL: URL?
     private var exportRequest: (id: String, destination: URL, format: String)?
     private var loadTimeout: DispatchWorkItem?
+    /** True from launch until the canvas has taken, or refused, the document saved by the last session. */
+    private var launchRestorePending = false
     private var exportTimeout: DispatchWorkItem?
     private let snapshotURL: URL
     private let selfTestPath: String?
@@ -111,6 +113,7 @@ final class StudioModel: NSObject, ObservableObject, WKNavigationDelegate {
            data.count <= 20_000_000,
            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             lastSnapshot = object
+            launchRestorePending = true
             if let path = object["fileURL"] as? String {
                 currentDocumentURL = URL(fileURLWithPath: path)
                 if let original = try? Data(contentsOf: currentDocumentURL!),
@@ -237,12 +240,14 @@ final class StudioModel: NSObject, ObservableObject, WKNavigationDelegate {
                 changeText("Native WordWarp")
             } else if let pending = pendingOpenURL {
                 pendingOpenURL = nil
+                launchRestorePending = false
                 readDocument(pending)
             } else if let document = saved?["document"] as? [String: Any] {
                 send(["type": "restore", "document": document, "presetId": saved?["presetId"] ?? NSNull()])
             } else {
                 savedDocumentData = canonicalDocument()
                 isDirty = false
+                launchRestorePending = false
             }
         case "state":
             applyState(event["state"] as? [String: Any], persist: true)
@@ -254,6 +259,7 @@ final class StudioModel: NSObject, ObservableObject, WKNavigationDelegate {
             receiveDocument(event)
         case "restored":
             errorMessage = nil
+            launchRestorePending = false
             if let id = event["id"] as? String, pendingRestores.keys.contains(id) {
                 currentDocumentURL = pendingRestores.removeValue(forKey: id) ?? nil
                 if let url = currentDocumentURL { lastSnapshot?["fileURL"] = url.path }
@@ -291,9 +297,14 @@ final class StudioModel: NSObject, ObservableObject, WKNavigationDelegate {
                 else if pendingRestores.keys.contains(id) { pendingRestores.removeValue(forKey: id) }
                 else if id != exportRequest?.id { return }
             }
+            var message = event["message"] as? String ?? "The canvas could not complete that action."
+            if launchRestorePending {
+                launchRestorePending = false
+                message += keepRefusedSnapshot()
+            }
             pendingFields.removeAll()
             fieldOverrides.removeAll()
-            reportError(event["message"] as? String ?? "The canvas could not complete that action.")
+            reportError(message)
         default: break
         }
     }
@@ -423,6 +434,26 @@ final class StudioModel: NSObject, ObservableObject, WKNavigationDelegate {
             }
         } catch {
             reportError("The image could not be saved: \(error.localizedDescription)")
+        }
+    }
+
+    /**
+     * The canvas would not open the document saved by the last session, for example because it has
+     * more layers than the editor supports. The next edit would write the new document over that
+     * snapshot, so move it beside the new one, replacing an older kept copy, and say where it is.
+     */
+    private func keepRefusedSnapshot() -> String {
+        guard FileManager.default.fileExists(atPath: snapshotURL.path) else { return "" }
+        let refused = snapshotURL.deletingLastPathComponent()
+            .appendingPathComponent(snapshotURL.deletingPathExtension().lastPathComponent + "-refused.json")
+        do {
+            if FileManager.default.fileExists(atPath: refused.path) {
+                try FileManager.default.removeItem(at: refused)
+            }
+            try FileManager.default.moveItem(at: snapshotURL, to: refused)
+            return "\nYour unsaved document was not opened. It was kept as \((refused.path as NSString).abbreviatingWithTildeInPath)."
+        } catch {
+            return ""
         }
     }
 

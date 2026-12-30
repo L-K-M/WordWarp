@@ -56,6 +56,13 @@ export const NATIVE_ANIMATION_KINDS: AnimationTrack['kind'][] = [
 ];
 
 export const nativeEffectKinds: InspectorOption[] = EFFECT_KINDS.map((value) => ({ value, label: inspectorLabel(value) }));
+
+/**
+ * How many nodes of a path warp the inspector offers for editing. Every state event carries the
+ * whole inspector, so the hosts pay for all of them on every edit: a path of 20,000 nodes made
+ * a 21.8 MB event. The other nodes stay in the document, untouched.
+ */
+export const MAX_EDITABLE_PATH_NODES = 128;
 export const nativeAnimationKinds: InspectorOption[] = NATIVE_ANIMATION_KINDS.map((value) => ({ value, label: inspectorLabel(value) }));
 
 export function createNativeAnimation(kind: AnimationTrack['kind']): AnimationTrack {
@@ -229,7 +236,9 @@ function warpSection(warp: WarpSpec, id: string, path: InspectorPath): Inspector
 
 function pathSection(value: PathData, id: string, path: InspectorPath, normalized: boolean): InspectorSection {
   const bounds = normalized ? [-2, 3] : [-2400, 4800];
-  const children = value.commands.map((command, index): InspectorSection => {
+  const total = value.commands.length;
+  const shown = Math.min(total, MAX_EDITABLE_PATH_NODES);
+  const children = value.commands.slice(0, shown).map((command, index): InspectorSection => {
     const fields = new Fields(`${id}/node:${index}`, [...path, 'commands', index]);
     fields.add([], 'choice', 'Node type', command.type, { options: options(index === 0 ? ['M'] : ['L', 'Q', 'C', 'Z']), operation: 'pathNodeType' });
     if ('point' in command) fields.point('point', 'End', command.point, bounds[0], bounds[1]);
@@ -238,8 +247,17 @@ function pathSection(value: PathData, id: string, path: InspectorPath, normalize
     if ('control2' in command) fields.point('control2', 'Control 2', command.control2, bounds[0], bounds[1]);
     return { ...fields.section(`Node ${index + 1}`, 'object'), ...(index > 0 ? { actions: [{ id: `${id}/remove:${index}`, label: 'Remove node', kind: 'removePathNode' as const, path: [...path, 'commands'], index }] } : {}) };
   });
-  return { id, label: 'Path nodes', category: 'object', fields: [], children,
-    actions: [{ id: `${id}/add`, label: 'Add path node', kind: 'addPathNode', path: [...path, 'commands'] }] };
+  // A node added beyond the bound could not be edited, so the action is not offered there.
+  const add = { id: `${id}/add`, label: 'Add path node', kind: 'addPathNode' as const, path: [...path, 'commands'] };
+  return shown === total
+    ? { id, label: 'Path nodes', category: 'object', fields: [], children, actions: [add] }
+    : {
+      id,
+      label: `Path nodes (first ${shown} of ${total})`,
+      category: 'object',
+      fields: [],
+      children,
+    };
 }
 
 function paintSection(paint: Paint | null, id: string, path: InspectorPath, label: string,

@@ -60,7 +60,8 @@ controls and compact cards, exercises history and interchange, then exports PNG,
 APNG and GIF. It also reloads the canvas during a native edit on a second text layer.
 It exits nonzero on failure and does not touch the normal recovery file.
 Normal recovery data is stored under `$XDG_STATE_HOME/wordwarp` (default
-`~/.local/state/wordwarp`). Closing or replacing an unsaved document prompts first.
+`~/.local/state/wordwarp`). Closing or replacing an unsaved document prompts first. A recovery
+document the canvas refuses at start is kept there as `document-refused.json`, not written over.
 
 CI installs and exercises the `.deb` in Ubuntu. Local Linux testing from macOS can
 use `Dockerfile.test` with Xvfb; no ports need to be exposed. Software rendering

@@ -6,7 +6,8 @@ import type { WordWarpDocument } from '../model/types';
 
 const PREFIX = 'ww=1.';
 const MAX_URL_LENGTH = 8000;
-const MAX_DOCUMENT_BYTES = 1_000_000;
+/** The most a serialized document may take, here and in the native editors' file import. */
+export const MAX_DOCUMENT_BYTES = 1_000_000;
 const DAMAGED_LINK = 'This share link is incomplete or damaged.';
 const NEWER_LINK = 'This share link was made by a newer version of WordWarp.';
 const NOT_A_PROJECT = 'This share link does not contain a valid WordWarp project.';

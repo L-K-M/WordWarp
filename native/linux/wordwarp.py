@@ -412,14 +412,17 @@ class Studio(Adw.ApplicationWindow):
                     self.write_export(event, *pending)
             elif kind == "error":
                 request_id = event.get("id")
+                message = event["message"]
                 if self.pending_restores.pop(request_id, None):
+                    if self.pending_recovery:
+                        message = self.keep_refused_recovery(message)
                     self.pending_recovery = None
                 self.pending_documents.pop(request_id, None)
                 if self.pending_exports.pop(request_id, None):
                     self.exporting = False
                 self.pending_fields.clear()
                 self.sync_fields()
-                self.show_error(event["message"])
+                self.show_error(message)
         except (KeyError, TypeError, ValueError, OSError, GLib.Error) as error:
             self.show_error(str(error))
 
@@ -482,6 +485,8 @@ class Studio(Adw.ApplicationWindow):
     def show_error(self, text):
         self.status.add_css_class("error-status")
         self.status.set_text(text[:1000])
+        # The status line ellipsizes; a long message, such as where a kept document is, stays readable here.
+        self.status.set_tooltip_text(text[:1000])
         self.export_button.set_sensitive(self.ready and not self.exporting)
         if self.test_path:
             self.test_error = text
@@ -817,6 +822,22 @@ class Studio(Adw.ApplicationWindow):
         dialog.set_content(content)
         dialog.present()
 
+    def keep_refused_recovery(self, message):
+        """
+        The canvas would not open the document recovered from the last session, for example
+        because it has more layers than the editor supports. The next edit saves the new, empty
+        document over that snapshot. Move it beside the new one first, replacing an older kept
+        copy, and say where it is.
+        """
+        refused = self.snapshot_path.with_name(self.snapshot_path.stem + "-refused.json")
+        try:
+            if self.snapshot_path.exists():
+                os.replace(self.snapshot_path, refused)
+                return message + "\n\nYour unsaved document was not opened. It was kept as " + str(refused) + "."
+        except OSError:
+            pass
+        return message
+
     def persist(self):
         self.recovery_timer = 0
         if (self.allow_close or not self.state.get("document") or self.pending_restores
@@ -844,12 +865,15 @@ class Studio(Adw.ApplicationWindow):
     def operation_timeout(self, ident):
         def expired():
             if ident in self.pending_restores or ident in self.pending_documents or ident in self.pending_exports:
+                message = "The operation did not finish. Please try again."
                 if self.pending_restores.pop(ident, None):
+                    if self.pending_recovery:
+                        message = self.keep_refused_recovery(message)
                     self.pending_recovery = None
                 self.pending_documents.pop(ident, None)
                 self.pending_exports.pop(ident, None)
                 self.exporting = False
-                self.show_error("The operation did not finish. Please try again.")
+                self.show_error(message)
             return False
         GLib.timeout_add_seconds(120 if ident in self.pending_exports else 30, expired)
 
