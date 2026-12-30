@@ -4,6 +4,7 @@ import {
 } from '../animation/evaluate';
 import { createEffect, EFFECT_KINDS } from '../effects/defaults';
 import { exportAnimation } from '../export/animation';
+import { exportFilename } from '../export/filename';
 import { getExportBounds, validateExportSize } from '../export/bounds';
 import { exportErrorMessage } from '../export/errors';
 import { renderPngOnSurface } from '../export/render-png';
@@ -282,17 +283,10 @@ async function exportArtwork(
       const result = await renderPngOnSurface(doc, scale, () =>
         document.createElement('canvas'),
       );
-      const firstText = doc.elements.find((e) => e.type === 'text');
-      const name =
-        (firstText?.type === 'text' ? firstText.text : doc.name)
-          .trim()
-          .replace(/[^a-z0-9-_]+/gi, '-')
-          .replace(/^-+|-+$/g, '')
-          .slice(0, 60) || 'wordwarp';
       postToHost({
         type: 'export',
         id,
-        filename: name + '.png',
+        filename: exportFilename(doc, 'png'),
         mimeType: 'image/png',
         base64: toBase64(result.bytes),
         width: result.width,
