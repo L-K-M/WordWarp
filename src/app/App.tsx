@@ -1093,7 +1093,7 @@ export function App() {
 
           <div className="zoom-strip">
             <button className="orb orb-xs orb-aqua" type="button" onClick={fitZoomToViewport}>Fit</button>
-            <button className="orb orb-xs orb-grape" type="button" onClick={() => setZoom(1)} title="Actual size">1:1</button>
+            <button className="orb orb-xs orb-grape" type="button" onClick={() => setZoom(1)} title="Reset zoom">Reset</button>
             <button className="orb orb-xs orb-berry" type="button" onClick={() => setZoom(zoom - 0.1)} aria-label="Zoom out">−</button>
             <output className="jelly-pill" aria-label={`Zoom ${Math.round(zoom * 100)}%`}>{Math.round(zoom * 100)}%</output>
             <button className="orb orb-xs orb-berry" type="button" onClick={() => setZoom(zoom + 0.1)} aria-label="Zoom in">+</button>

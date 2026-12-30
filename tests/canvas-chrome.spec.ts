@@ -37,19 +37,30 @@ test.describe('canvas chrome', () => {
     }
   });
 
-  test('removes the hardcoded rulers and labels the zoom reset 1:1', async ({ page }) => {
+  test('removes the hardcoded rulers and resets zoom without promising actual size', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('./');
     await expect(page.locator('.canvas-rulers')).toHaveCount(0);
 
     const zoom = page.locator('.zoom-strip output');
+    const artboard = page.locator('.render-artboard');
     await expect(zoom).toHaveText('100%');
-    const actual = page.getByRole('button', { name: '1:1', exact: true });
-    await expect(actual).toBeVisible();
+    const initialWidth = Math.round((await artboard.boundingBox())!.width);
+    const canvasWidth = await page.locator('.render-artboard canvas').evaluate((node) => Number(node.getAttribute('width')));
+
+    const reset = page.getByRole('button', { name: 'Reset', exact: true });
+    await expect(reset).toBeVisible();
+    // The zoom is relative to the artboard wrap, not physical canvas pixels: at 100% a 1200px
+    // canvas measures ~340 CSS px here. A button that claimed 1:1 or actual size would be lying,
+    // so the test rejects those labels and checks that Reset restores the measured width.
+    expect(`${await reset.innerText()} ${await reset.getAttribute('title')}`).not.toMatch(/1:1|actual size/i);
+    expect(initialWidth).not.toBe(canvasWidth);
     await page.getByRole('button', { name: 'Zoom in' }).click();
     await expect(zoom).toHaveText('110%');
-    await actual.click();
+    await expect.poll(async () => Math.round((await artboard.boundingBox())!.width)).toBeGreaterThan(initialWidth);
+    await reset.click();
     await expect(zoom).toHaveText('100%');
+    await expect.poll(async () => Math.round((await artboard.boundingBox())!.width)).toBe(initialWidth);
   });
 
   test('fits the background heading inside its card', async ({ page }) => {
