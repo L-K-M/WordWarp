@@ -1090,6 +1090,16 @@ export function App() {
                   });
                 }}
                 onTransformEnd={isPlaying ? undefined : commitTransaction}
+                onWarpStart={isPlaying ? undefined : (id, label) => {
+                  beginTransaction(label, `warp:${id}`);
+                }}
+                onWarp={isPlaying ? undefined : (id, warp) => {
+                  updateDocument('Edit warp', (draft) => {
+                    const element = draft.elements.find((candidate) => candidate.id === id);
+                    if (element?.type === 'text' && !element.locked) element.warp = warp;
+                  });
+                }}
+                onWarpEnd={isPlaying ? undefined : commitTransaction}
               />
             </div>
           </div>
@@ -1212,6 +1222,11 @@ export function App() {
 
               <section className="inspector-section warp-section">
                 <h2>Warp <span>{selectedText.warp.kind.toUpperCase()}</span></h2>
+                {(selectedText.warp.kind === 'perspective' || selectedText.warp.kind === 'path' || selectedText.warp.kind === 'mesh') && (
+                  <p className="foundation-note">
+                    Drag the yellow handles on the canvas to reshape the warp; the fields below stay exact.
+                  </p>
+                )}
                 <InspectorSectionControls section={objectInspector!.children!.find((section) => section.label === 'Warp')!} {...inspectorControls} />
               </section>
 

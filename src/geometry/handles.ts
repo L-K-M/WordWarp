@@ -24,6 +24,8 @@ import type { Point, Transform } from '../model/types';
 export interface ElementFrame {
   local: Bounds;
   matrix: Matrix;
+  /** The pre-warp layout box normalized warp coordinates are measured over, for text frames. */
+  warpSpace?: Bounds;
 }
 
 export type HandleKind = 'scale' | 'rotate' | 'skew';

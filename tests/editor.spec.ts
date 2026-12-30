@@ -232,6 +232,40 @@ test('outlines the element box itself rather than a rectangle around it', async 
   }
 });
 
+test('reshapes perspective and path warps with yellow canvas handles', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('./');
+  const object = page.getByRole('tabpanel', { name: 'Object', exact: true });
+  await object.getByLabel('Warp type', { exact: true }).selectOption('perspective');
+  await expect(page.locator('.warp-handle')).toHaveCount(4);
+  const topLeftX = object.getByLabel('Top left X', { exact: true });
+  await expect(topLeftX).toHaveValue('0');
+  const corner = page.locator('[data-warp-handle="corner-0"]');
+  const cornerBox = (await corner.boundingBox())!;
+  await page.mouse.move(cornerBox.x + cornerBox.width / 2, cornerBox.y + cornerBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(cornerBox.x + cornerBox.width / 2 + 50, cornerBox.y + cornerBox.height / 2 - 25, { steps: 8 });
+  await page.mouse.up();
+  await expect(topLeftX).not.toHaveValue('0');
+  await expect(page.locator('.render-error')).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(topLeftX).toHaveValue('0');
+
+  await object.getByLabel('Warp type', { exact: true }).selectOption('path');
+  await expect(page.locator('.warp-handle')).toHaveCount(4);
+  const control = page.locator('[data-warp-handle="control1-1"]');
+  const before = (await control.boundingBox())!;
+  await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(before.x + before.width / 2 + 32, before.y + before.height / 2 + 18, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => (await control.boundingBox())!.x).toBeGreaterThan(before.x + 20);
+  await expect(page.locator('.render-error')).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(async () => Math.round((await control.boundingBox())!.x)).toBe(Math.round(before.x));
+});
+
 test('resizes, slants and rotates the selection from its handles', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
   // Keep the selection taller than the 46 CSS-pixel secondary-handle cutoff. The default wide

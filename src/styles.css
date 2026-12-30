@@ -2228,3 +2228,37 @@ button:disabled {
     :where(.wh-controls) :where(button, input, textarea, select):disabled { color: GrayText; border-color: GrayText }
   }
 }
+
+/* Yellow warp handles sit over the transformed layout box, distinct from the cyan resize,
+   lime rotate and pink slant handles. */
+.warp-handles {
+  pointer-events: none;
+}
+
+.warp-handle {
+  pointer-events: all;
+  touch-action: none;
+}
+
+.selection-overlay .warp-handle-stalk {
+  stroke: var(--yellow);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.selection-overlay .warp-handle-glyph {
+  fill: var(--yellow);
+  stroke: #071018;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.selection-overlay .warp-handle-path-control .warp-handle-glyph {
+  fill: var(--pool-deep);
+  stroke: var(--yellow);
+}
+
+.warp-handle:hover .warp-handle-glyph {
+  fill: #fff;
+}

@@ -92,7 +92,7 @@ function drawTextElement(
   const reach = effectStackReach(transformedBounds, element.effects, effectViewport);
   const fullRenderBounds = roundOutBounds(expandBounds(transformedBounds, reach));
   const renderBounds = intersectBounds(fullRenderBounds, viewport);
-  result.elementFrames.set(element.id, { local: warpedBounds, matrix });
+  result.elementFrames.set(element.id, { local: warpedBounds, matrix, warpSpace: layout.bounds });
   if (!renderBounds) return;
   // The glyph source must be rasterised at the export scale. Rendering it at logical size and
   // letting the scaled destination context enlarge it turns every high-resolution export into an
