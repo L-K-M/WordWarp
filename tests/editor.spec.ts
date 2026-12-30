@@ -109,7 +109,7 @@ test('places a stamp, styles it from the rack, and exports it over a background'
   // frame should now be the full canvas rather than a tight crop around the content.
   await page.getByRole('tab', { name: 'Canvas', exact: true }).click();
   await page.locator('.background-swatch', { hasText: 'Violet' }).click();
-  await expect(page.locator('.canvas-status')).toContainText('GROUND');
+  await expect(page.locator('.canvas-status')).toContainText('#5B5BD6');
 
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: /Export PNG/ }).click();

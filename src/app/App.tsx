@@ -1205,15 +1205,12 @@ export function App() {
                 ))}
               </div>
             )}
-            <span className="canvas-status">
-              {document.canvas.width} × {document.canvas.height} · {backgroundLabel(document.canvas.background)}
+            <span className="canvas-status" title={canvasStatusLabel(document.canvas)}>
+              {canvasStatusLabel(document.canvas)}
             </span>
           </div>
 
           <div className="canvas-viewport">
-            <div className="canvas-rulers" aria-hidden="true">
-              <span>0</span><span>300</span><span>600</span><span>900</span><span>1200</span>
-            </div>
             <div
               className="artboard-wrap"
               style={{ transform: `scale(${zoom})` }}
@@ -1239,9 +1236,9 @@ export function App() {
 
           <div className="zoom-strip">
             <button className="orb orb-xs orb-aqua" type="button" onClick={fitZoomToViewport}>Fit</button>
-            <button className="orb orb-xs orb-grape" type="button" onClick={() => setZoom(1)}>100%</button>
+            <button className="orb orb-xs orb-grape" type="button" onClick={() => setZoom(1)} title="Reset zoom">Reset</button>
             <button className="orb orb-xs orb-berry" type="button" onClick={() => setZoom(zoom - 0.1)} aria-label="Zoom out">−</button>
-            <output className="jelly-pill">{Math.round(zoom * 100)}%</output>
+            <output className="jelly-pill" aria-label={`Zoom ${Math.round(zoom * 100)}%`}>{Math.round(zoom * 100)}%</output>
             <button className="orb orb-xs orb-berry" type="button" onClick={() => setZoom(zoom + 0.1)} aria-label="Zoom in">+</button>
             <button
               type="button"
@@ -1853,9 +1850,13 @@ function isActiveBackground(paint: Paint | null, hex: string): boolean {
 }
 
 function backgroundLabel(paint: Paint | null): string {
-  if (!paint) return 'TRANSPARENT GOO';
-  if (paint.kind === 'solid') return `${backgroundHex(paint).toUpperCase()} GROUND`;
-  return `${paint.kind.toUpperCase()} GROUND`;
+  if (!paint) return 'Transparent';
+  if (paint.kind === 'solid') return backgroundHex(paint).toUpperCase();
+  return paint.kind.charAt(0).toUpperCase() + paint.kind.slice(1);
+}
+
+function canvasStatusLabel(canvas: WordWarpDocument['canvas']): string {
+  return `${canvas.width} × ${canvas.height} · ${backgroundLabel(canvas.background)}`;
 }
 
 /**
