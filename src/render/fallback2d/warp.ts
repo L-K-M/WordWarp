@@ -43,7 +43,7 @@ export function drawWarpedSurface(
   const grid: Point[] = [];
   for (let row = 0; row < vs.length; row += 1) {
     for (let column = 0; column < us.length; column += 1) {
-      grid[row * stride + column] = toLocal(mapWarpPoint(us[column]!, vs[row]!, warp), bounds);
+      grid[row * stride + column] = toLocal(mapWarpPoint(us[column]!, vs[row]!, warp, bounds.width, bounds.height), bounds);
     }
   }
   const sourceAt = (u: number, v: number): Point => [
@@ -143,7 +143,7 @@ export function getWarpedBounds(bounds: Bounds, warp: WarpSpec): Bounds {
   const points: Point[] = [];
   for (let row = 0; row <= 12; row += 1) {
     for (let column = 0; column <= 24; column += 1) {
-      points.push(toLocal(mapWarpPoint(column / 24, row / 12, warp), bounds));
+      points.push(toLocal(mapWarpPoint(column / 24, row / 12, warp, bounds.width, bounds.height), bounds));
     }
   }
   return boundsFromPoints(points.filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y)));
@@ -175,7 +175,7 @@ export function getWarpedInkBounds(bounds: Bounds, inkBounds: Bounds, warp: Warp
     for (let column = 0; column <= 24; column += 1) {
       const localX = inkBounds.x + (column / 24) * inkBounds.width;
       const u = (localX - bounds.x) / bounds.width;
-      const mapped = mapWarpPoint(u, v, warp);
+      const mapped = mapWarpPoint(u, v, warp, bounds.width, bounds.height);
       points.push([bounds.x + mapped[0] * bounds.width, bounds.y + mapped[1] * bounds.height]);
     }
   }
