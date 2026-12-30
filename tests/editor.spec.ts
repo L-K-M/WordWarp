@@ -482,6 +482,65 @@ test('tablet panels replace each other and applying a style reveals the canvas',
   await expect(presetToggle).toBeFocused();
 });
 
+test('tablet canvas keeps its grid column and free edge as panels open and close', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+
+  for (const viewport of [
+    { width: 1024, height: 768 },
+    { width: 800, height: 1100 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto('./');
+    await expect(page.locator('.canvas-panel')).toBeVisible();
+
+    const measure = async () => page.evaluate(() => {
+      const rectangle = (selector: string) => {
+        const element = document.querySelector(selector);
+        if (!element) throw new Error(`Missing ${selector}`);
+        return element.getBoundingClientRect();
+      };
+      const canvas = rectangle('.canvas-panel');
+      const inspector = rectangle('.inspector-panel');
+      const rack = rectangle('.preset-panel');
+      const artboard = rectangle('.artboard');
+      return {
+        canvasLeft: canvas.left,
+        canvasRight: canvas.right,
+        inspectorWidth: inspector.width,
+        inspectorLeft: inspector.left,
+        rackRight: rack.right,
+        artboardLeft: artboard.left,
+        artboardRight: artboard.right,
+        artboardWidth: artboard.width,
+      };
+    });
+
+    let geometry = await measure();
+    expect(geometry.inspectorWidth).toBe(352);
+    expect(Math.abs(geometry.canvasRight - geometry.inspectorLeft)).toBeLessThan(1);
+
+    await page.getByRole('button', { name: 'Presets' }).click();
+    geometry = await measure();
+    expect(geometry.inspectorWidth).toBe(0);
+    expect(Math.abs(geometry.canvasRight - viewport.width)).toBeLessThan(1);
+
+    if (viewport.width === 1024) {
+      const rightOfRack = Math.max(0, geometry.artboardRight - Math.max(geometry.rackRight, geometry.artboardLeft));
+      expect(rightOfRack / geometry.artboardWidth).toBeGreaterThanOrEqual(0.5);
+    }
+
+    await page.getByRole('button', { name: 'Inspect' }).click();
+    geometry = await measure();
+    expect(geometry.inspectorWidth).toBe(352);
+    expect(Math.abs(geometry.canvasRight - geometry.inspectorLeft)).toBeLessThan(1);
+
+    await page.getByRole('button', { name: 'Inspect' }).click();
+    geometry = await measure();
+    expect(geometry.inspectorWidth).toBe(0);
+    expect(Math.abs(geometry.canvasRight - viewport.width)).toBeLessThan(1);
+  }
+});
+
 test('ignores canvas shortcuts on a focused button while preserving undo and redo', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
   await page.goto('./');
