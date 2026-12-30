@@ -157,6 +157,7 @@ select:focus-visible,
   font-weight: 800;
   letter-spacing: 0.02em;
   text-shadow: 0 1.5px 2px rgb(0 0 0 / 45%);
+  white-space: nowrap;
   background:
     radial-gradient(circle at 32% 22%, rgb(255 255 255 / 95%) 0 5%, rgb(255 255 255 / 45%) 12%, transparent 34%),
     radial-gradient(circle at 50% 120%, rgb(0 0 0 / 40%) 0 22%, transparent 62%),
@@ -450,6 +451,10 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.tool-group {
+  flex: 0 0 auto;
 }
 
 .topbar-actions {
@@ -836,15 +841,16 @@ button:disabled {
    -- where the two panels leave the canvas column its narrowest -- the pill pushed straight
    through the tool buttons instead of trimming itself. */
 .canvas-status {
+  flex: 0 1 auto;
   min-width: 0;
-  padding: 7px 16px;
+  padding: 7px 14px;
   overflow: hidden;
   border: 2px solid rgb(23 183 189 / 45%);
   border-radius: 999px;
   color: var(--mint);
   font-size: 12px;
   font-weight: 800;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.04em;
   text-overflow: ellipsis;
   white-space: nowrap;
   background: rgb(3 38 44 / 60%);
@@ -871,18 +877,6 @@ button:disabled {
   background-size: 26px 26px;
   content: "";
   pointer-events: none;
-}
-
-.canvas-rulers {
-  position: absolute;
-  top: 12px;
-  right: 10%;
-  left: 10%;
-  display: flex;
-  justify-content: space-between;
-  color: rgb(184 240 226 / 68%);
-  font-size: 11px;
-  font-weight: 700;
 }
 
 .artboard-wrap {
@@ -1136,17 +1130,24 @@ button:disabled {
 }
 
 .warp-section h2,
-.light-section h2 {
+.light-section h2,
+.background-section h2 {
   display: flex;
+  align-items: baseline;
   justify-content: space-between;
+  gap: 10px;
 }
 
 .warp-section h2 span,
-.light-section h2 span {
+.light-section h2 span,
+.background-section h2 span {
+  overflow: hidden;
   color: rgb(184 240 226 / 75%);
   font-size: 12px;
   font-weight: 800;
   text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .range-field {
