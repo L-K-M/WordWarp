@@ -263,7 +263,7 @@ test.describe('canvas viewport gestures', () => {
 
     // Safari can send one more gesturechange after a finger lifts without a new gesturestart;
     // its cumulative scale must not zoom a second time.
-    await page.getByRole('button', { name: '100%', exact: true }).click();
+    await page.getByRole('button', { name: 'Reset', exact: true }).click();
     await expect.poll(async () => (await viewportState(page)).zoom).toBe('100%');
     const box = await artboardBox(page);
     const cx = box.x + box.width / 2;
