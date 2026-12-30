@@ -50,6 +50,18 @@ describe('alignment snapping', () => {
     expect(result.guides.x).toBe(103);
   });
 
+  it('ignores snap targets outside the canvas bounds', () => {
+    const outsideX = { x: 1500, y: -500, width: 100, height: 100 };
+    const horizontal = snapMove(box, [1397, 0], [outsideX], 1000, 600, 8);
+    expect(horizontal.delta).toEqual([1397, 0]);
+    expect(horizontal.guides).toEqual({ x: null, y: null });
+
+    const outsideY = { x: 500, y: 700, width: 100, height: 100 };
+    const vertical = snapMove(box, [0, 598], [outsideY], 1000, 600, 8);
+    expect(vertical.delta).toEqual([0, 598]);
+    expect(vertical.guides).toEqual({ x: null, y: null });
+  });
+
   it('rejects a non-positive or non-finite threshold', () => {
     expect(snapMove(box, [-1, 0], [], 1000, 600, 0).guides).toEqual({ x: null, y: null });
     expect(snapMove(box, [-1, 0], [], 1000, 600, Number.NaN).delta).toEqual([-1, 0]);
