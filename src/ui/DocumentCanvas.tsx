@@ -281,7 +281,8 @@ export function DocumentCanvas({
         gesture = null;
         return;
       }
-      if (!gesture) beginGesture(event);
+      // Without a fresh gesturestart the cumulative scale has no baseline; ignore stray changes
+      // such as the one Safari can send after one of two touches lifts.
       if (!gesture) return;
       const gestureEvent = event as TrackpadGestureEvent;
       const scale = Number.isFinite(gestureEvent.scale) && gestureEvent.scale > 0 ? gestureEvent.scale : 1;
