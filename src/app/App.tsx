@@ -129,6 +129,7 @@ export function App() {
     () => documentStore.getState().document.elements[0]?.id ?? null,
   );
   const [liveMessage, setLiveMessage] = useState('');
+  const [warpEditingFor, setWarpEditingFor] = useState<string | null>(null);
   const animationTimeRef = useRef(0);
   const exportAbortRef = useRef<AbortController | null>(null);
   const gestureStartRef = useRef<{ elementId: string; base: Transform; evaluated: Transform } | null>(null);
@@ -468,6 +469,29 @@ export function App() {
       if (nudgeAnnounceRef.current !== null) window.clearTimeout(nudgeAnnounceRef.current);
     };
   }, []);
+  const warpEditable = selectedText !== null && !selectedText.locked
+    && (selectedText.warp.kind === 'perspective' || selectedText.warp.kind === 'path' || selectedText.warp.kind === 'mesh');
+  const warpEditingActive = warpEditable && warpEditingFor === selectedElementId && !isPlaying;
+  const toggleWarpEditing = () => {
+    if (!selectedElementId || !warpEditable) return;
+    setWarpEditingFor((current) => current === selectedElementId ? null : selectedElementId);
+  };
+  const selectElementFromUi = (id: string | null) => {
+    if (id !== selectedElementId) setWarpEditingFor(null);
+    selectElement(id);
+  };
+
+  useEffect(() => {
+    if (!warpEditingActive) return;
+    const endWarpEditing = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setWarpEditingFor(null);
+    };
+    window.addEventListener('keydown', endWarpEditing, { capture: true });
+    return () => window.removeEventListener('keydown', endWarpEditing, { capture: true });
+  }, [warpEditingActive]);
 
   const inspectorSections = useMemo(() => buildInspector(document, selectedElementId), [document, selectedElementId]);
   const objectInspector = inspectorSections.find((section) => section.category === 'object');
@@ -1631,7 +1655,11 @@ export function App() {
                 pan={pan}
                 onViewportChange={completeViewportChange}
                 onTransformCancel={cancelTransaction}
-                onSelect={selectElement}
+                warpEditing={warpEditingActive}
+                canEditWarp={warpEditable && !isPlaying}
+                inspectorOpen={rightPanelOpen}
+                onToggleWarpEditing={toggleWarpEditing}
+                onSelect={selectElementFromUi}
                 onAddText={addText}
                 onTransformStart={isPlaying ? undefined : (id, gesture) => {
                   const baseElement = document.elements.find((candidate) => candidate.id === id);
@@ -1660,6 +1688,16 @@ export function App() {
                   commitTransaction();
                 }}
                 onEditText={editTextElement}
+                onWarpStart={isPlaying ? undefined : (id, label) => {
+                  beginTransaction(label, `warp:${id}`);
+                }}
+                onWarp={isPlaying ? undefined : (id, warp) => {
+                  updateDocument('Edit warp', (draft) => {
+                    const element = draft.elements.find((candidate) => candidate.id === id);
+                    if (element?.type === 'text' && !element.locked) element.warp = warp;
+                  });
+                }}
+                onWarpEnd={isPlaying ? undefined : commitTransaction}
               />
             </div>
           </div>
@@ -1815,6 +1853,21 @@ export function App() {
 
               <section className="inspector-section warp-section">
                 <h2>Warp <span>{selectedText.warp.kind.toUpperCase()}</span></h2>
+                {warpEditable && !isPlaying && (
+                  <button
+                    type="button"
+                    className={`orb orb-xs warp-edit-toggle ${warpEditingActive ? 'orb-sun active' : 'orb-aqua'}`}
+                    aria-pressed={warpEditingActive}
+                    onClick={toggleWarpEditing}
+                  >
+                    Edit warp
+                  </button>
+                )}
+                {(selectedText.warp.kind === 'perspective' || selectedText.warp.kind === 'path' || selectedText.warp.kind === 'mesh') && (
+                  <p className="foundation-note">
+                    Drag the yellow handles on the canvas, or type exact positions below.
+                  </p>
+                )}
                 <InspectorSectionControls section={objectInspector!.children!.find((section) => section.label === 'Warp')!} {...inspectorControls} />
               </section>
 
@@ -2016,7 +2069,7 @@ export function App() {
                 className="layer-main"
                 type="button"
                 aria-current={element.id === selectedElementId ? 'true' : undefined}
-                onClick={() => selectElement(element.id)}
+                onClick={() => selectElementFromUi(element.id)}
               >
                 <span className="layer-kind">{element.type === 'text' ? 'T' : 'S'}</span>
                 <span>{element.name}</span>

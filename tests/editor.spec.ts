@@ -300,6 +300,152 @@ test('outlines the element box itself rather than a rectangle around it', async 
   }
 });
 
+test('edits perspective and path warps with yellow canvas handles', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('./');
+  const object = page.getByRole('tabpanel', { name: 'Object', exact: true });
+  await object.getByLabel('Warp type', { exact: true }).selectOption('perspective');
+  await expect(page.locator('.warp-handle')).toHaveCount(0);
+  await expect(page.locator('[data-handle="nw"]')).toHaveCount(1);
+  const canvasEdit = page.locator('.warp-edit-button');
+  const inspectorEdit = object.getByRole('button', { name: 'Edit warp', exact: true });
+  await expect(canvasEdit).toHaveCount(0);
+  await expect(inspectorEdit).toBeVisible();
+  await inspectorEdit.click();
+  await expect(canvasEdit).toContainText('Done');
+  await expect(canvasEdit).not.toHaveAttribute('aria-pressed');
+  await expect(page.locator('.warp-handle')).toHaveCount(4);
+  await expect(page.locator('[data-handle="nw"]')).toHaveCount(0);
+  await expect(page.locator('[data-handle="rotate"]')).toHaveCount(1);
+
+  const topLeftX = object.getByLabel('Top left X', { exact: true });
+  await expect(topLeftX).toHaveValue('0');
+  const corner = page.locator('[data-warp-handle="corner-0"]');
+  const cornerBox = (await corner.boundingBox())!;
+  const centerX = cornerBox.x + cornerBox.width / 2;
+  const centerY = cornerBox.y + cornerBox.height / 2;
+  const grabX = centerX + 6;
+  const grabY = centerY + 6;
+  const reachable = await page.evaluate(([x, y]) => {
+    const hit = document.elementFromPoint(x, y);
+    return Boolean(hit?.closest('[data-warp-handle="corner-0"]'));
+  }, [centerX, centerY]);
+  expect(reachable).toBe(true);
+
+  // Pressing the edge of a handle and releasing without moving must not jump it or add history.
+  await page.mouse.move(grabX, grabY);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(topLeftX).toHaveValue('0');
+  // The only history before this was changing the warp type; one Undo must go back past that
+  // rather than consuming a no-op handle entry.
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(object.getByLabel('Warp type', { exact: true })).toHaveValue('none');
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(object.getByLabel('Warp type', { exact: true })).toHaveValue('perspective');
+
+  await page.mouse.move(grabX, grabY);
+  await page.mouse.down();
+  await page.mouse.move(grabX + 50, grabY - 25, { steps: 8 });
+  await page.mouse.up();
+  await expect(topLeftX).not.toHaveValue('0');
+  const draggedFromEdge = Number(await topLeftX.inputValue());
+  await expect(page.locator('.render-error')).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(topLeftX).toHaveValue('0');
+
+  // Grabbing the exact centre gives the same warp value for the same pointer travel: the grab
+  // offset is kept instead of snapping the handle under the pointer on the first move.
+  await page.mouse.move(centerX, centerY);
+  await page.mouse.down();
+  await page.mouse.move(centerX + 50, centerY - 25, { steps: 8 });
+  await page.mouse.up();
+  const draggedFromCentre = Number(await topLeftX.inputValue());
+  expect(Math.abs(draggedFromCentre - draggedFromEdge)).toBeLessThan(0.02);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(topLeftX).toHaveValue('0');
+
+  await object.getByLabel('Warp type', { exact: true }).selectOption('path');
+  await expect(page.locator('.warp-handle')).toHaveCount(4);
+  const control = page.locator('[data-warp-handle="control1-1"]');
+  const before = (await control.boundingBox())!;
+  await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(before.x + before.width / 2 + 32, before.y + before.height / 2 + 18, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => (await control.boundingBox())!.x).toBeGreaterThan(before.x + 20);
+  await expect(page.locator('.render-error')).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(async () => Math.round((await control.boundingBox())!.x)).toBe(Math.round(before.x));
+
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.warp-handle')).toHaveCount(0);
+  await expect(inspectorEdit).toHaveAttribute('aria-pressed', 'false');
+  await expect(canvasEdit).toHaveCount(0);
+  await expect(page.locator('[data-handle="nw"]')).toHaveCount(1);
+
+  // Clicking beside the text ends warp editing too, leaving the usual canvas.
+  await inspectorEdit.click();
+  await expect(page.locator('.warp-handle')).toHaveCount(4);
+  const canvasBox = (await page.locator('canvas').boundingBox())!;
+  await page.mouse.click(canvasBox.x + 6, canvasBox.y + canvasBox.height - 6);
+  await expect(page.locator('.warp-handle')).toHaveCount(0);
+  await expect(canvasEdit).toHaveCount(0);
+});
+
+test('keeps the canvas warp button screen-sized at 50% and 200% zoom', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('./');
+  const object = page.getByRole('tabpanel', { name: 'Object', exact: true });
+  await object.getByLabel('Warp type', { exact: true }).selectOption('perspective');
+  await object.getByRole('button', { name: 'Edit warp', exact: true }).click();
+  const button = page.locator('.warp-edit-button');
+  await expect(button).toContainText('Done');
+  const at100 = (await button.boundingBox())!;
+  for (let step = 0; step < 5; step += 1) await page.getByRole('button', { name: 'Zoom out' }).click();
+  await expect(page.locator('.zoom-strip output')).toHaveText('50%');
+  await page.waitForTimeout(220);
+  const at50 = (await button.boundingBox())!;
+  expect(Math.abs(at50.width - at100.width)).toBeLessThan(2);
+  expect(Math.abs(at50.height - at100.height)).toBeLessThan(2);
+  await page.getByRole('button', { name: '100%', exact: true }).click();
+  for (let step = 0; step < 10; step += 1) await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(page.locator('.zoom-strip output')).toHaveText('200%');
+  await page.waitForTimeout(220);
+  const at200 = (await button.boundingBox())!;
+  expect(Math.abs(at200.width - at100.width)).toBeLessThan(2);
+  expect(Math.abs(at200.height - at100.height)).toBeLessThan(2);
+});
+
+test('shows the canvas warp button only while the inspector is closed or editing', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('./');
+  const inspect = page.getByRole('button', { name: 'Inspect', exact: true });
+  await inspect.click();
+  const object = page.getByRole('tabpanel', { name: 'Object', exact: true });
+  await object.getByLabel('Warp type', { exact: true }).selectOption('perspective');
+  const canvasButton = page.locator('.warp-edit-button');
+  await expect(canvasButton).toHaveCount(0);
+  await inspect.click();
+  await expect(canvasButton).toContainText('Edit warp');
+  await expect(canvasButton).not.toHaveAttribute('aria-pressed');
+  await canvasButton.click();
+  await expect(canvasButton).toContainText('Done');
+  await expect(canvasButton).not.toHaveAttribute('aria-pressed');
+  await inspect.click();
+  await expect(canvasButton).toContainText('Done');
+  await expect(canvasButton).not.toHaveAttribute('aria-pressed');
+  await inspect.click();
+  await expect(canvasButton).toContainText('Done');
+  await canvasButton.click();
+  await expect(canvasButton).toContainText('Edit warp');
+  await inspect.click();
+  await expect(canvasButton).toHaveCount(0);
+});
+
 test('resizes, slants and rotates the selection from its handles', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
   // Keep the selection taller than the 46 CSS-pixel secondary-handle cutoff. The default wide

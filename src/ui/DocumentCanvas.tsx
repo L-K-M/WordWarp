@@ -1,5 +1,6 @@
 import {
   useDeferredValue, useEffect, useLayoutEffect, useRef, useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 
@@ -21,7 +22,14 @@ import {
 import { applyMatrix, invertMatrix } from '../geometry/matrix';
 import { boundsFromPoints, snapMove, type SnapGuides } from '../geometry/snapping';
 import { clampZoom, zoomAroundPoint, type ViewportPan } from '../geometry/viewport';
-import type { Element as DocumentElement, Point, Transform, WordWarpDocument } from '../model/types';
+import {
+  canvasPointToWarp,
+  moveWarpHandle,
+  warpHandlePoint,
+  warpHandles,
+  type WarpHandle,
+} from '../geometry/warp-handles';
+import type { Element as DocumentElement, Point, Transform, WarpSpec, WordWarpDocument } from '../model/types';
 import { PreviewRenderer } from '../render/preview';
 import { previewRasterScale } from '../render/preview-scale';
 import { ensureFontsForDocument, joinFontNames, missingBundledFonts } from '../text/fonts';
@@ -37,6 +45,13 @@ interface DocumentCanvasProps {
   zoom?: number;
   /** Current viewport pan, in CSS pixels from the viewport centre. */
   pan?: ViewportPan;
+  /** Whether the selected text's warp handles are being edited on the canvas. */
+  warpEditing?: boolean;
+  /** Whether the selected text can enter warp editing when not playing or locked. */
+  canEditWarp?: boolean;
+  /** Whether the inspector panel is open; the canvas button waits for phone or edit mode. */
+  inspectorOpen?: boolean;
+  onToggleWarpEditing?: () => void;
   onSelect: (id: string | null) => void;
   onTransformStart?: (id: string, gesture: GestureKind) => void;
   onTransform?: (id: string, transform: Transform) => void;
@@ -47,6 +62,9 @@ interface DocumentCanvasProps {
   onTransformCancel?: () => void;
   /** Two-finger pinch/pan reports the zoom and unclamped pan to the viewport owner. */
   onViewportChange?: (zoom: number, pan: ViewportPan) => void;
+  onWarpStart?: (id: string, label: string) => void;
+  onWarp?: (id: string, warp: WarpSpec) => void;
+  onWarpEnd?: () => void;
   interactionEnabled?: boolean;
   /** Shown as an action when the document has no elements yet. */
   onAddText?: () => void;
@@ -91,6 +109,18 @@ interface PinchState {
   centerY: number;
 }
 
+interface WarpDragState {
+  pointerId: number;
+  elementId: string;
+  handle: WarpHandle;
+  frame: ElementFrame;
+  warp: WarpSpec;
+  /** Offset from the handle's center to where the pointer grabbed it, in warp coordinates. */
+  grabOffset: Point;
+  lastTarget: Point;
+  finish: (() => void) | undefined;
+}
+
 /* Handle sizes, in CSS pixels: what they are drawn at, and the invisible square that catches the
    pointer. The hit square is comfortably larger so a handle stays grabbable on a touch screen
    without a visual that swamps the artwork. */
@@ -108,6 +138,10 @@ export function DocumentCanvas({
   selectedElementId,
   zoom = 1,
   pan = { x: 0, y: 0 },
+  warpEditing = false,
+  canEditWarp = false,
+  inspectorOpen = true,
+  onToggleWarpEditing,
   onSelect,
   onTransformStart,
   onTransform,
@@ -115,6 +149,9 @@ export function DocumentCanvas({
   onEditText,
   onTransformCancel,
   onViewportChange,
+  onWarpStart,
+  onWarp,
+  onWarpEnd,
   interactionEnabled = true,
   onAddText,
   onRendered,
@@ -128,6 +165,7 @@ export function DocumentCanvas({
   const liveRef = useRef({ zoom, pan, onViewportChange, onTransformCancel });
   const touchesRef = useRef(new Map<number, Point>());
   const pinchRef = useRef<PinchState | null>(null);
+  const warpDragRef = useRef<WarpDragState | null>(null);
   const renderedRef = useRef(onRendered);
   const rendererErrorRef = useRef(onRendererError);
   useLayoutEffect(() => { renderedRef.current = onRendered; }, [onRendered]);
@@ -202,22 +240,36 @@ export function DocumentCanvas({
     moveFrameRef.current = null;
     pendingMoveRef.current = null;
     const drag = dragRef.current;
-    if (!drag) return;
-    dragRef.current = null;
-    setGuides(null);
-    drag.finish?.();
+    if (drag) {
+      dragRef.current = null;
+      setGuides(null);
+      drag.finish?.();
+    }
+    const warpDrag = warpDragRef.current;
+    if (warpDrag) {
+      warpDragRef.current = null;
+      warpDrag.finish?.();
+    }
   }, []);
 
   useEffect(() => {
-    if (interactionEnabled || !dragRef.current) return;
+    if (interactionEnabled || (!dragRef.current && !warpDragRef.current)) return;
     if (moveFrameRef.current !== null) cancelAnimationFrame(moveFrameRef.current);
     moveFrameRef.current = null;
     pendingMoveRef.current = null;
     const drag = dragRef.current;
-    dragRef.current = null;
-    setGuides(null);
-    if (canvasRef.current?.hasPointerCapture(drag.pointerId)) canvasRef.current.releasePointerCapture(drag.pointerId);
-    drag.finish?.();
+    if (drag) {
+      dragRef.current = null;
+      setGuides(null);
+      if (canvasRef.current?.hasPointerCapture(drag.pointerId)) canvasRef.current.releasePointerCapture(drag.pointerId);
+      drag.finish?.();
+    }
+    const warpDrag = warpDragRef.current;
+    if (warpDrag) {
+      warpDragRef.current = null;
+      if (canvasRef.current?.hasPointerCapture(warpDrag.pointerId)) canvasRef.current.releasePointerCapture(warpDrag.pointerId);
+      warpDrag.finish?.();
+    }
   }, [interactionEnabled]);
 
   // Two fingers on the canvas viewport pinch to zoom and drag to pan. The listener lives on the
@@ -232,8 +284,9 @@ export function DocumentCanvas({
     const clientPoint = (event: PointerEvent): Point => [event.clientX, event.clientY];
 
     const cancelActiveDrag = () => {
-      if (!dragRef.current) return;
+      if (!dragRef.current && !warpDragRef.current) return;
       dragRef.current = null;
+      warpDragRef.current = null;
       if (moveFrameRef.current !== null) cancelAnimationFrame(moveFrameRef.current);
       moveFrameRef.current = null;
       pendingMoveRef.current = null;
@@ -603,7 +656,7 @@ export function DocumentCanvas({
     const canvas = canvasRef.current;
     // A second finger must not take over a gesture that is already running: replacing the drag
     // would strand the first pointer's transaction open, and an open transaction blocks undo.
-    if (!interactionEnabled || !frame || !canvas || !onTransform || element.locked || dragRef.current) return;
+    if (!interactionEnabled || !frame || !canvas || !onTransform || element.locked || dragRef.current || warpDragRef.current) return;
     const rect = canvas.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
     // Captured on the canvas even when the drag started on a handle, because the canvas is the one
@@ -658,7 +711,52 @@ export function DocumentCanvas({
     beginDrag(event, element, grabBody ? null : nearest.handle);
   };
 
+  const beginWarpDrag = (
+    event: ReactPointerEvent<SVGGElement>,
+    element: DocumentElement,
+    handle: WarpHandle,
+  ) => {
+    const frame = frames[element.id];
+    const canvas = canvasRef.current;
+    if (
+      !interactionEnabled || !frame || !frame.warpSpace || !canvas || !onWarp
+      || element.type !== 'text' || element.locked || dragRef.current || warpDragRef.current
+    ) return;
+    const grab = canvasPointToWarp(frame, canvasPoint(event));
+    if (!grab) return;
+    event.stopPropagation();
+    canvas.setPointerCapture(event.pointerId);
+    warpDragRef.current = {
+      pointerId: event.pointerId,
+      elementId: element.id,
+      handle,
+      frame,
+      warp: element.warp,
+      grabOffset: [grab[0] - handle.at[0], grab[1] - handle.at[1]],
+      lastTarget: [handle.at[0], handle.at[1]],
+      finish: onWarpEnd,
+    };
+    onWarpStart?.(element.id, handle.label);
+  };
+
   const continueDrag = (event: ReactPointerEvent<SVGElement | HTMLCanvasElement>) => {
+    const warpDrag = warpDragRef.current;
+    if (warpDrag) {
+      if (warpDrag.pointerId !== event.pointerId) return;
+      const pointer = canvasPointToWarp(warpDrag.frame, canvasPoint(event));
+      if (!pointer) return;
+      const target: Point = [
+        pointer[0] - warpDrag.grabOffset[0],
+        pointer[1] - warpDrag.grabOffset[1],
+      ];
+      if (
+        Math.abs(target[0] - warpDrag.lastTarget[0]) < 1e-9 &&
+        Math.abs(target[1] - warpDrag.lastTarget[1]) < 1e-9
+      ) return;
+      warpDrag.lastTarget = target;
+      onWarp?.(warpDrag.elementId, moveWarpHandle(warpDrag.warp, warpDrag.handle, target));
+      return;
+    }
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     // Read the pointer once per event, but hand the renderer only the latest position at most
@@ -688,6 +786,12 @@ export function DocumentCanvas({
     event: ReactPointerEvent<SVGElement | HTMLCanvasElement>,
     applyPending: boolean,
   ) => {
+    const warpDrag = warpDragRef.current;
+    if (warpDrag && warpDrag.pointerId === event.pointerId) {
+      warpDragRef.current = null;
+      warpDrag.finish?.();
+      return;
+    }
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     if (moveFrameRef.current !== null) cancelAnimationFrame(moveFrameRef.current);
@@ -715,6 +819,26 @@ export function DocumentCanvas({
   const boxAngle = corners
     ? (Math.atan2(corners[1][1] - corners[0][1], corners[1][0] - corners[0][0]) * 180) / Math.PI
     : 0;
+  const warpHandleItems = warpEditing && interactive && onWarp
+    && selectedElement?.type === 'text' && selectedFrame?.warpSpace && !selectedElement.locked
+    ? warpHandles(selectedElement.warp).map((handle) => ({
+      handle,
+      position: warpHandlePoint(selectedFrame, handle.at),
+    }))
+    : [];
+  // Dense meshes on a phone can put handles only a few CSS pixels apart. Shrink the hit squares
+  // below 24 px so neighbours never overlap and every handle keeps a point of its own; zooming
+  // the artboard grows them back to the comfortable size.
+  const warpHitCss = warpHandleItems.length > 1
+    ? Math.min(HANDLE_HIT_SIZE, Math.max(1.5, nearestPointGap(warpHandleItems.map((item) => item.position), unitsPerPixel) * 0.85))
+    : HANDLE_HIT_SIZE;
+  const showWarpEditButton = Boolean(
+    canEditWarp && onToggleWarpEditing && selectedFrame && selectedElement?.type === 'text'
+    && (warpEditing || !inspectorOpen),
+  );
+  const warpButtonStyle = showWarpEditButton && selectedFrame
+    ? warpEditButtonStyle(selectedFrame, document.canvas.width, document.canvas.height, zoom)
+    : undefined;
 
   return (
     <div
@@ -749,7 +873,7 @@ export function DocumentCanvas({
           // A gesture in flight owns the canvas. Capture only redirects the pointer that opened
           // it, so a second finger still lands here -- and reselecting would unmount the handle
           // holding that capture out from under the drag.
-          if (!interactionEnabled || dragRef.current) return;
+          if (!interactionEnabled || dragRef.current || warpDragRef.current) return;
           const point = canvasPoint(event);
           const selected = [...document.elements].reverse().find((element) => {
             const frame = frames[element.id];
@@ -795,7 +919,8 @@ export function DocumentCanvas({
         {interactive && selectedElement && selectedFrame && (
           <g className="selection-handles">
             {TRANSFORM_HANDLES
-              .filter((handle) => handleFits(selectedFrame, handle, unitsPerPixel))
+              .filter((handle) => (warpEditing ? handle.kind === 'rotate' : true)
+                && handleFits(selectedFrame, handle, unitsPerPixel))
               .map((handle) => (
                 <HandleGlyph
                   key={handle.id}
@@ -809,7 +934,34 @@ export function DocumentCanvas({
               ))}
           </g>
         )}
+        {warpHandleItems.length > 0 && selectedElement?.type === 'text' && selectedFrame && (
+          <g className="warp-handles">
+            {warpHandleItems.map(({ handle, position }) => (
+              <WarpHandleGlyph
+                key={handle.id}
+                handle={handle}
+                frame={selectedFrame}
+                position={position}
+                hitSize={warpHitCss * unitsPerPixel}
+                glyphSize={(handle.kind === 'path-control' ? 9 : 12) * unitsPerPixel}
+                boxAngle={boxAngle}
+                onGrab={(event) => beginWarpDrag(event, selectedElement, handle)}
+              />
+            ))}
+          </g>
+        )}
       </svg>
+      {warpButtonStyle && onToggleWarpEditing && (
+        <button
+          type="button"
+          className={`warp-edit-button orb orb-xs ${warpEditing ? 'orb-sun active' : 'orb-aqua'}`}
+          style={warpButtonStyle}
+          title={warpEditing ? 'Finish editing warp' : 'Edit warp handles'}
+          onClick={onToggleWarpEditing}
+        >
+          {warpEditing ? 'Done' : 'Edit warp'}
+        </button>
+      )}
       <span className="renderer-badge">{backend === 'webgl2' ? 'WEBGL2' : '2D FALLBACK'}</span>
       {fontWarning && <span className="font-warning" role="status">{fontWarning}</span>}
       {error && <span className="render-error" role="alert">{error}</span>}
@@ -892,6 +1044,100 @@ function HandleGlyph({ handle, frame, unitsPerPixel, boxAngle, hitSize, onGrab }
       </g>
     </>
   );
+}
+
+interface WarpHandleGlyphProps {
+  handle: WarpHandle;
+  frame: ElementFrame;
+  position: Point;
+  hitSize: number;
+  glyphSize: number;
+  boxAngle: number;
+  onGrab: (event: ReactPointerEvent<SVGGElement>) => void;
+}
+
+function WarpHandleGlyph({
+  handle,
+  frame,
+  position,
+  hitSize,
+  glyphSize,
+  boxAngle,
+  onGrab,
+}: WarpHandleGlyphProps) {
+  const anchor = handle.anchor ? warpHandlePoint(frame, handle.anchor) : null;
+  const hit = hitSize;
+  const size = Math.min(glyphSize, hitSize * 0.62);
+  return (
+    <>
+      {anchor && (
+        <line
+          className="handle-stalk warp-handle-stalk"
+          x1={anchor[0]}
+          y1={anchor[1]}
+          x2={position[0]}
+          y2={position[1]}
+        />
+      )}
+      <g
+        className={`warp-handle warp-handle-${handle.kind}`}
+        data-warp-handle={handle.id}
+        transform={`translate(${position[0]} ${position[1]}) rotate(${boxAngle})`}
+        style={{ cursor: 'move' }}
+        onPointerDown={onGrab}
+      >
+        <title>{handle.label}</title>
+        <rect className="handle-hit" x={-hit / 2} y={-hit / 2} width={hit} height={hit} />
+        {handle.kind === 'path-control' ? (
+          <circle className="warp-handle-glyph" r={size / 2} />
+        ) : (
+          <rect
+            className="warp-handle-glyph"
+            x={-size / 2}
+            y={-size / 2}
+            width={size}
+            height={size}
+            rx={size * 0.18}
+            transform="rotate(45)"
+          />
+        )}
+      </g>
+    </>
+  );
+}
+
+function nearestPointGap(points: Point[], unitsPerPixel: number): number {
+  let minimum = Number.POSITIVE_INFINITY;
+  for (let first = 0; first < points.length; first += 1) {
+    for (let second = first + 1; second < points.length; second += 1) {
+      const gap = Math.hypot(points[first]![0] - points[second]![0], points[first]![1] - points[second]![1]) / unitsPerPixel;
+      if (gap < minimum) minimum = gap;
+    }
+  }
+  return Number.isFinite(minimum) ? minimum : HANDLE_HIT_SIZE;
+}
+
+function warpEditButtonStyle(
+  frame: ElementFrame,
+  width: number,
+  height: number,
+  zoom: number,
+): CSSProperties {
+  const corners = frameCorners(frame);
+  const minX = Math.min(...corners.map((corner) => corner[0]));
+  const minY = Math.min(...corners.map((corner) => corner[1]));
+  // Sit above the box's top-left corner so the top-centre rotate handle and the yellow corners
+  // stay clear. Near the top edge, drop it below the box instead. The artboard is scaled by the
+  // zoom, so scale the button back by the inverse to keep one screen size and hit target.
+  const left = Math.min(78, Math.max(4, (minX / width) * 100));
+  const top = Math.min(96, Math.max(4, (minY / height) * 100));
+  const shift = top < 16 ? 'translate(0, 10px)' : 'translate(0, calc(-100% - 12px))';
+  return {
+    left: `${left}%`,
+    top: `${top}%`,
+    transformOrigin: 'top left',
+    transform: `scale(${1 / Math.max(zoom, 0.01)}) ${shift}`,
+  };
 }
 
 function handleSize(handle: Handle): number {
