@@ -151,4 +151,9 @@ test('keeps one Copy button reachable in the narrow header and uses a symbol on 
   await expect(copy).toHaveAttribute('title', 'Copy a PNG at 1x to the clipboard');
   await expect(copy.locator('.export-copy-symbol')).toBeVisible();
   await expect(copy.locator('.export-copy-label')).toBeHidden();
+
+  await page.setViewportSize({ width: 360, height: 800 });
+  const box = await copy.boundingBox();
+  expect(box?.width).toBeGreaterThanOrEqual(44);
+  expect(box?.height).toBeGreaterThanOrEqual(44);
 });
