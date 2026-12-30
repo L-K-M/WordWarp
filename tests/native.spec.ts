@@ -444,12 +444,15 @@ test('Android draws locally during a drag, commits once and refines the preview'
   const y = Math.round(box.y + box.height / 2);
   const initial = original.document.elements[0].transform;
   await page.mouse.move(x, y);
+  // Alt keeps the layer off the alignment guides, so it follows the pointer exactly.
+  await page.keyboard.down('Alt');
   await page.mouse.down();
   await page.mouse.move(x + 32, y, { steps: 8 });
   await expect.poll(async () => (await outline.boundingBox())!.x).toBeCloseTo(box.x + 32, 0);
   await expect(canvas).toHaveAttribute('width', '400');
   expect(await events(page, 'state')).toHaveLength(0);
   await page.mouse.up();
+  await page.keyboard.up('Alt');
   const updated = await rendered(page);
   expect(await events(page, 'state')).toHaveLength(1);
   expect(updated.document.elements[0].transform.x).toBeCloseTo(initial.x + 32 * width / (await canvas.boundingBox())!.width, 1);
