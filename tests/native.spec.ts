@@ -246,7 +246,7 @@ test('manages text and stamp layers with locks, stable identities, ordering, and
   expect((await rendered(page)).text).toBe('Second layer');
 });
 
-test('keeps the selected layer and its style through Duplicate, effect order changes and Undo', async ({ page }) => {
+test('keeps the selected layer and its style through Duplicate, effect order changes, Undo and Redo', async ({ page }) => {
   await launch(page);
   const sourceId = (await currentState(page)).selectedElementId!;
   await dispatch(page, { type: 'setPreset', presetId: 'gold-bar' });
@@ -264,7 +264,8 @@ test('keeps the selected layer and its style through Duplicate, effect order cha
   expect(state.document.elements.at(-1)!.effects[0].id).not.toBe(firstEffect.id);
   expect(state.presetId).toBe('gold-bar');
 
-  // Undoing a step that removes the selected layer selects the layer in its place.
+  // Undoing a step that removes the selected layer selects the layer in its place, and Redo
+  // selects the layer again, as before the Undo.
   await dispatch(page, { type: 'undo' });
   state = await currentState(page);
   expect(state.selectedElementId).toBe(copyId);
@@ -272,13 +273,28 @@ test('keeps the selected layer and its style through Duplicate, effect order cha
   state = await currentState(page);
   expect(state.selectedElementId).toBe(sourceId);
   expect(state.presetId).toBe('gold-bar');
+  await dispatch(page, { type: 'redo' });
+  state = await currentState(page);
+  expect(state.selectedElementId).toBe(copyId);
+  expect(state.presetId).toBe('gold-bar');
+  await dispatch(page, { type: 'undo' });
+  expect((await currentState(page)).selectedElementId).toBe(sourceId);
 
   await dispatch(page, { type: 'addText' });
   const addedId = (await currentState(page)).selectedElementId!;
   await dispatch(page, { type: 'undo' });
+  // The layer the text was added after.
   expect((await currentState(page)).selectedElementId).toBe(sourceId);
   await dispatch(page, { type: 'redo' });
-  expect((await currentState(page)).layers.map((layer) => layer.id)).toEqual([sourceId, addedId]);
+  state = await currentState(page);
+  expect(state.layers.map((layer) => layer.id)).toEqual([sourceId, addedId]);
+  expect(state.selectedElementId).toBe(addedId);
+  // Choosing a layer while the other one is gone is kept: nothing is owed to Redo any more.
+  await dispatch(page, { type: 'undo' });
+  await dispatch(page, { type: 'select', elementId: sourceId });
+  await dispatch(page, { type: 'redo' });
+  expect((await currentState(page)).selectedElementId).toBe(sourceId);
+  await dispatch(page, { type: 'select', elementId: addedId });
 
   // Once none of a style's effects are left, the layer has no style to name.
   await dispatch(page, { type: 'select', elementId: addedId });
