@@ -2,6 +2,10 @@ import type { TextContext } from '../text/layout';
 
 export type CanvasSurface = OffscreenCanvas | HTMLCanvasElement;
 
+/** Conservative 2D canvas backing-store limits shared by the export validator and intermediate surfaces. */
+export const CANVAS_SIDE_LIMIT = 16_384;
+export const CANVAS_AREA_LIMIT = 67_108_864;
+
 interface Canvas2dProvider {
   getContext(
     contextId: '2d',

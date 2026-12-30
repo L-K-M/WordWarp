@@ -1,4 +1,4 @@
-import { elementMatrix, transformBounds, type Matrix } from '../../geometry/matrix';
+import { elementMatrix, invertMatrix, transformBounds, type Matrix } from '../../geometry/matrix';
 import { layoutText, type LaidOutText, type TextContext } from '../../text/layout';
 import type {
   BlendMode, Effect, Element, FillEffect, PathData, ShapeElement, TextElement, WordWarpDocument,
@@ -7,9 +7,10 @@ import { expandBounds, intersectBounds, roundOutBounds, type Bounds } from '../.
 import type { RenderResult, RenderViewport } from '../contracts';
 import { PIXELATE_DEFAULT_SIZE, renderEffectStack, textureOverlayReach } from '../effects/cpu-effects';
 import { shapeOutline } from '../../geometry/stamps';
-import { createCanvasSurface, get2dContext, type CanvasSurface } from '../surface';
+import { CANVAS_AREA_LIMIT, CANVAS_SIDE_LIMIT, createCanvasSurface, get2dContext, type CanvasSurface } from '../surface';
 import { createPaintStyle } from './paint';
-import { drawWarpedSurface, getWarpedBounds } from './warp';
+import { rasterWindow } from './raster-window';
+import { drawWarpedSurface, getWarpedBounds, isIdentityWarp } from './warp';
 
 export interface Render2dOptions {
   scale?: number;
@@ -102,18 +103,24 @@ function drawTextElement(
   // handle is enlarged by the matrix below, and rasterising it at logical size would hand that
   // matrix a bitmap with too few pixels in it. `sourceRasterScale` floors the result at 1, so an
   // element scaled *down* still rasterises at logical size rather than losing detail early.
-  const sourceScale = sourceRasterScale(layout.bounds, scale * matrixMagnification(matrix));
-  const sourceWidth = Math.max(1, Math.ceil(layout.bounds.width * sourceScale));
-  const sourceHeight = Math.max(1, Math.ceil(layout.bounds.height * sourceScale));
-  const source = createCanvasSurface(sourceWidth, sourceHeight);
+  const identityWarp = isIdentityWarp(element.warp);
+  const sourceWindow = textSourceWindow(
+    layout.bounds,
+    matrix,
+    renderBounds,
+    reach,
+    scale * matrixMagnification(matrix),
+    identityWarp,
+  );
+  const source = createCanvasSurface(sourceWindow.pixelWidth, sourceWindow.pixelHeight);
   const sourceContext = get2dContext(source);
   sourceContext.setTransform(
-    sourceWidth / layout.bounds.width,
+    sourceWindow.scaleX,
     0,
     0,
-    sourceHeight / layout.bounds.height,
-    (-layout.bounds.x * sourceWidth) / layout.bounds.width,
-    (-layout.bounds.y * sourceHeight) / layout.bounds.height,
+    sourceWindow.scaleY,
+    sourceWindow.offsetX,
+    sourceWindow.offsetY,
   );
   configureLayoutContext(sourceContext, layout);
   const fills = element.effects.filter(
@@ -140,7 +147,17 @@ function drawTextElement(
   const faceContext = get2dContext(face);
   faceContext.setTransform(scale, 0, 0, scale, -renderBounds.x * scale, -renderBounds.y * scale);
   applyCanvasMatrix(faceContext, matrix);
-  drawWarpedSurface(faceContext, source, layout.bounds, element.warp);
+  if (sourceWindow.cropped) {
+    faceContext.drawImage(
+      source,
+      sourceWindow.x,
+      sourceWindow.y,
+      sourceWindow.width,
+      sourceWindow.height,
+    );
+  } else {
+    drawWarpedSurface(faceContext, source, layout.bounds, element.warp);
+  }
   compositeFace(context, element, face, {
     scale, viewport, effectViewport, globalLight, renderBounds, fullRenderBounds,
   });
@@ -164,6 +181,101 @@ interface CompositeOptions {
   renderBounds: Bounds;
   fullRenderBounds: Bounds;
 }
+
+interface TextSourceWindow {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  pixelWidth: number;
+  pixelHeight: number;
+  scaleX: number;
+  scaleY: number;
+  offsetX: number;
+  offsetY: number;
+  cropped: boolean;
+}
+
+/**
+ * The local text window an unwarped element has to rasterise for the visible output.
+ *
+ * Below the conservative canvas backing-store limit this is always the full layout box, down to
+ * the same scale and translation expressions the renderer has always used, so ordinary documents
+ * rasterise exactly as before. Above that limit the full source can fail or cost tens of millions
+ * of pixels even though only a small slice can reach the output, so the window is cropped there.
+ *
+ * `renderBounds` already contains the furthest output an effect can reach, but the dependency
+ * runs the other way here: a glyph just outside the visible output can still cast a shadow or
+ * glow back into it. Inflate by that reach once more before mapping back through the element
+ * matrix. The inverse-mapped rectangle's bounding box is conservative under rotation and skew,
+ * which is intentional -- it may keep extra text, but it must never drop a glyph that can reach
+ * the output.
+ *
+ * The crop is snapped to the pixel grid the uncropped source would have used, keeping the source
+ * lattice as close as possible to the full render. A non-invertible matrix keeps the full box;
+ * an empty intersection allocates one harmless pixel because no source pixel can contribute.
+ */
+function textSourceWindow(
+  layoutBounds: Bounds,
+  matrix: Matrix,
+  renderBounds: Bounds,
+  reach: number,
+  requestedScale: number,
+  identityWarp: boolean,
+): TextSourceWindow {
+  const rasterScale = sourceRasterScale(layoutBounds, requestedScale);
+  const fullPixelWidth = Math.max(1, Math.ceil(layoutBounds.width * rasterScale));
+  const fullPixelHeight = Math.max(1, Math.ceil(layoutBounds.height * rasterScale));
+  const scaleX = fullPixelWidth / layoutBounds.width;
+  const scaleY = fullPixelHeight / layoutBounds.height;
+  const fullOffsetX = (-layoutBounds.x * fullPixelWidth) / layoutBounds.width;
+  const fullOffsetY = (-layoutBounds.y * fullPixelHeight) / layoutBounds.height;
+  const inverse = identityWarp ? invertMatrix(matrix) : null;
+  const fullWindow = {
+    offsetX: 0,
+    offsetY: 0,
+    width: fullPixelWidth,
+    height: fullPixelHeight,
+    fullWidth: fullPixelWidth,
+    fullHeight: fullPixelHeight,
+    clipped: false,
+  };
+
+  let pixels = fullWindow;
+  if (inverse) {
+    const influence = expandBounds(renderBounds, reach + 2);
+    const localInfluence = transformBounds(influence, inverse);
+    pixels = rasterWindow({
+      width: layoutBounds.width,
+      height: layoutBounds.height,
+      scaleX,
+      scaleY,
+      visible: {
+        x: localInfluence.x - layoutBounds.x,
+        y: localInfluence.y - layoutBounds.y,
+        width: localInfluence.width,
+        height: localInfluence.height,
+      },
+      limits: { side: CANVAS_SIDE_LIMIT, area: CANVAS_AREA_LIMIT },
+    });
+  }
+
+  const cropped = pixels.clipped;
+  return {
+    x: cropped ? layoutBounds.x + pixels.offsetX / scaleX : layoutBounds.x,
+    y: cropped ? layoutBounds.y + pixels.offsetY / scaleY : layoutBounds.y,
+    width: cropped ? pixels.width / scaleX : layoutBounds.width,
+    height: cropped ? pixels.height / scaleY : layoutBounds.height,
+    pixelWidth: pixels.width,
+    pixelHeight: pixels.height,
+    scaleX,
+    scaleY,
+    offsetX: fullOffsetX - pixels.offsetX,
+    offsetY: fullOffsetY - pixels.offsetY,
+    cropped,
+  };
+}
+
 
 /**
  * Run the effect stack over a painted face and composite the result into the document.
