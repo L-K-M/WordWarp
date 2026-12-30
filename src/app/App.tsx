@@ -1067,7 +1067,10 @@ export function App() {
             </span>
           </div>
 
-          <div className="canvas-viewport">
+          <div
+            className="canvas-viewport"
+            style={{ '--artboard-aspect': String(document.canvas.width / document.canvas.height) } as CSSProperties}
+          >
             <div className="canvas-rulers" aria-hidden="true">
               <span>0</span><span>300</span><span>600</span><span>900</span><span>1200</span>
             </div>

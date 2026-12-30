@@ -84,9 +84,10 @@ export function clampPresetSizeStep(step: number): number {
 }
 
 /**
- * The largest card size that still shows two columns in the rack this window will draw, so a
- * narrow desktop window opens on two readable cards instead of one stretched to the panel width.
- * Falls back to the smallest step when even two of those do not fit.
+ * The card size a fresh rack opens at: the default step when it still shows two columns in the
+ * rack this window will draw, otherwise the largest smaller step that does. It never opens above
+ * the default step even on very wide screens; falls back to the smallest step when even two of
+ * those do not fit.
  */
 export function defaultPresetSizeStep(viewportWidth: number): number {
   const rack = drawnRackWidth(viewportWidth);
