@@ -7,7 +7,7 @@ test('scrubs an animation, pauses playback and exports the current frame', async
   const timeline = page.getByRole('group', { name: 'Animation timeline' });
   await expect(timeline).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Glitter Text' }).click();
+  await page.locator('.preset-card', { hasText: 'Glitter Text' }).click();
   await expect(timeline).toBeVisible();
   const slider = page.getByRole('slider', { name: 'Animation time' });
   const play = page.locator('.zoom-strip button[aria-pressed]').first();
@@ -26,7 +26,7 @@ test('scrubs an animation, pauses playback and exports the current frame', async
   await expect(page.locator('.toast').last()).toContainText('Exported frame at 1.0 s');
   await expect(page.getByRole('button', { name: 'Export frame' })).toBeEnabled();
 
-  await page.getByRole('button', { name: 'Chrome Classic' }).click();
+  await page.locator('.preset-card', { hasText: 'Chrome Classic' }).click();
   await expect(timeline).toHaveCount(0);
   await expect(play).toBeDisabled();
 });
