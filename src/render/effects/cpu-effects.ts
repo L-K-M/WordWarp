@@ -158,15 +158,34 @@ function renderBackEffect(
       const strength = clamp01(effect.strength);
       for (let step = steps; step >= 1; step -= 1) {
         const scale = 1 - (step / steps) * strength;
-        projectInto(union, faceAlpha, width, height, scale, vanishX, vanishY, 1);
+        projectInto(union, faceAlpha, width, height, scale, vanishX, vanishY, 1, bounds);
       }
     } else {
+      const source = getPaintBounds();
+      const left = source.x;
+      const right = source.x + source.width;
+      const top = source.y;
+      const bottom = source.y + source.height;
       for (let step = steps; step >= 1; step -= 1) {
         const amount = (step / steps) * depth;
-        const shifted = offsetAlpha(faceAlpha, width, height, Math.cos(radians) * amount, Math.sin(radians) * amount);
+        const offsetX = Math.round(Math.cos(radians) * amount);
+        const offsetY = Math.round(Math.sin(radians) * amount);
         const fade = effect.kind === 'longShadow' && effect.fade ? 1 - step / (steps + 1) : 1;
-        for (let index = 0; index < union.length; index += 1) {
-          union[index] = Math.max(union[index]!, Math.round(shifted[index]! * fade));
+        const startX = Math.max(0, left + offsetX);
+        const endX = Math.min(width, right + offsetX);
+        const startY = Math.max(0, top + offsetY);
+        const endY = Math.min(height, bottom + offsetY);
+        if (startX >= endX || startY >= endY) continue;
+        for (let y = startY; y < endY; y += 1) {
+          const sourceRow = (y - offsetY) * width;
+          const targetRow = y * width;
+          for (let x = startX; x < endX; x += 1) {
+            const value = faceAlpha[sourceRow + x - offsetX]!;
+            if (value === 0) continue;
+            const faded = Math.round(value * fade);
+            const index = targetRow + x;
+            if (faded > union[index]!) union[index] = faded;
+          }
         }
       }
     }
@@ -965,16 +984,28 @@ function projectInto(
   vanishX: number,
   vanishY: number,
   weight: number,
+  bounds: { x: number; y: number; width: number; height: number },
 ): void {
   if (scale <= 0) return;
-  for (let y = 0; y < height; y += 1) {
+  // Only the projected box of the painted bounds can receive a source pixel; iterate it rather
+  // than the whole face for every step.
+  const left = bounds.x;
+  const right = bounds.x + bounds.width;
+  const top = bounds.y;
+  const bottom = bounds.y + bounds.height;
+  const minX = Math.max(0, Math.floor(vanishX + (left - 0.5 - vanishX) * scale) - 1);
+  const maxX = Math.min(width - 1, Math.ceil(vanishX + (right - 0.5 - vanishX) * scale) + 1);
+  const minY = Math.max(0, Math.floor(vanishY + (top - 0.5 - vanishY) * scale) - 1);
+  const maxY = Math.min(height - 1, Math.ceil(vanishY + (bottom - 0.5 - vanishY) * scale) + 1);
+  for (let y = minY; y <= maxY; y += 1) {
     // Invert p' = vanish + (p - vanish) * scale to find which source pixel lands here.
     const sourceY = Math.round(vanishY + (y - vanishY) / scale);
-    if (sourceY < 0 || sourceY >= height) continue;
-    for (let x = 0; x < width; x += 1) {
+    if (sourceY < top || sourceY >= bottom) continue;
+    for (let x = minX; x <= maxX; x += 1) {
       const sourceX = Math.round(vanishX + (x - vanishX) / scale);
-      if (sourceX < 0 || sourceX >= width) continue;
+      if (sourceX < left || sourceX >= right) continue;
       const value = Math.round(source[sourceY * width + sourceX]! * weight);
+      if (value === 0) continue;
       const index = y * width + x;
       if (value > target[index]!) target[index] = value;
     }
@@ -1037,24 +1068,46 @@ function blurFloat(source: Float32Array, width: number, height: number, sigma: n
   const horizontal = new Float32Array(source.length);
   const output = new Float32Array(source.length);
   for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
+    const row = y * width;
+    const leftEdge = Math.min(radius, width);
+    for (let x = 0; x < leftEdge; x += 1) {
       let value = 0;
       for (let offset = -radius; offset <= radius; offset += 1) {
         const sampleX = Math.min(width - 1, Math.max(0, x + offset));
-        value += source[y * width + sampleX]! * kernel[offset + radius]!;
+        value += source[row + sampleX]! * kernel[offset + radius]!;
       }
-      horizontal[y * width + x] = value;
+      horizontal[row + x] = value;
     }
-  }
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
+    for (let x = leftEdge; x < width - leftEdge; x += 1) {
       let value = 0;
       for (let offset = -radius; offset <= radius; offset += 1) {
-        const sampleY = Math.min(height - 1, Math.max(0, y + offset));
-        value += horizontal[sampleY * width + x]! * kernel[offset + radius]!;
+        value += source[row + x + offset]! * kernel[offset + radius]!;
       }
-      output[y * width + x] = value;
+      horizontal[row + x] = value;
     }
+    for (let x = Math.max(leftEdge, width - leftEdge); x < width; x += 1) {
+      let value = 0;
+      for (let offset = -radius; offset <= radius; offset += 1) {
+        const sampleX = Math.min(width - 1, Math.max(0, x + offset));
+        value += source[row + sampleX]! * kernel[offset + radius]!;
+      }
+      horizontal[row + x] = value;
+    }
+  }
+  // Offset-major accumulation reads contiguous rows and keeps the per-pixel sum order.
+  const accumulator = new Float64Array(width);
+  for (let y = 0; y < height; y += 1) {
+    accumulator.fill(0);
+    for (let offset = -radius; offset <= radius; offset += 1) {
+      const weight = kernel[offset + radius]!;
+      const sampleY = Math.min(height - 1, Math.max(0, y + offset));
+      const row = sampleY * width;
+      for (let x = 0; x < width; x += 1) {
+        accumulator[x]! += horizontal[row + x]! * weight;
+      }
+    }
+    const outputRow = y * width;
+    for (let x = 0; x < width; x += 1) output[outputRow + x] = accumulator[x]!;
   }
   return output;
 }
@@ -1070,13 +1123,17 @@ function clamp01(value: number): number {
 
 function applyContour(mask: Uint8Array, contour: number[]): void {
   if (contour.length < 2) return;
-  for (let index = 0; index < mask.length; index += 1) {
-    const position = (mask[index]! / 255) * (contour.length - 1);
+  // The curve maps an 8-bit mask value to an 8-bit result, so a 256-entry lookup is exact and
+  // avoids recomputing the interpolation for every pixel.
+  const table = new Uint8Array(256);
+  for (let value = 0; value < 256; value += 1) {
+    const position = (value / 255) * (contour.length - 1);
     const lower = Math.floor(position);
     const upper = Math.min(contour.length - 1, lower + 1);
     const amount = position - lower;
-    mask[index] = Math.round((contour[lower]! + (contour[upper]! - contour[lower]!) * amount) * 255);
+    table[value] = Math.round((contour[lower]! + (contour[upper]! - contour[lower]!) * amount) * 255);
   }
+  for (let index = 0; index < mask.length; index += 1) mask[index] = table[mask[index]!]!;
 }
 
 function effectSlot(effect: Effect): 'back' | 'body' | 'front' | 'post' {
