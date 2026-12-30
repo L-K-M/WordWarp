@@ -15,6 +15,8 @@ interface WordWarpDb extends DBSchema {
   };
 }
 
+const SINGLE_PROJECT_MESSAGE = 'This browser can keep only one project. Save this one to a file, then delete it here to start another.';
+
 let databasePromise: Promise<IDBPDatabase<WordWarpDb>> | null = null;
 
 function database(): Promise<IDBPDatabase<WordWarpDb>> {
@@ -27,7 +29,25 @@ function database(): Promise<IDBPDatabase<WordWarpDb>> {
   }));
 }
 
-export async function saveDocument(document: WordWarpDocument, expectedModified?: string): Promise<void> {
+export function saveDocument(document: WordWarpDocument, expectedModified?: string): Promise<void> {
+  return writeDocument(document, { expectedModified });
+}
+
+/**
+ * Saves a project beside the ones that exist. Without IndexedDB there is room for one document, and
+ * `saveDocument` would put this one in its place, so this refuses instead.
+ */
+export function addProject(document: WordWarpDocument): Promise<void> {
+  return writeDocument(document, { keepOtherProject: true });
+}
+
+interface WriteOptions {
+  expectedModified?: string;
+  keepOtherProject?: boolean;
+}
+
+async function writeDocument(document: WordWarpDocument, options: WriteOptions): Promise<void> {
+  const { expectedModified } = options;
   try {
     const db = await database();
     const transaction = db.transaction(['documents', 'settings'], 'readwrite');
@@ -46,6 +66,9 @@ export async function saveDocument(document: WordWarpDocument, expectedModified?
     clearLocalFallback();
   } catch (error) {
     if (!isStorageUnavailable(error)) throw error;
+    if (options.keepOtherProject && localFallbackHoldsAnotherProject(document.id)) {
+      throw new Error(SINGLE_PROJECT_MESSAGE, { cause: error });
+    }
     if (!saveLocalFallback(document, expectedModified)) {
       throw new Error('Browser storage is unavailable and this document cannot use local fallback storage', {
         cause: error,
@@ -249,20 +272,24 @@ function listLocalFallbackProjects(): SavedProjectSummary[] {
 }
 
 function clearLocalFallbackIfMatching(id: string): void {
-  if (typeof localStorage === 'undefined') return;
-  let serialized: string | null;
+  if (localFallbackId() === id) clearLocalFallback();
+}
+
+function localFallbackHoldsAnotherProject(id: string): boolean {
+  const existing = localFallbackId();
+  return existing !== null && existing !== id;
+}
+
+/** The id of the fallback copy, also when this version cannot open the rest of it. */
+function localFallbackId(): string | null {
+  if (typeof localStorage === 'undefined') return null;
   try {
-    serialized = localStorage.getItem('wordwarp:document');
+    const parsed = JSON.parse(localStorage.getItem('wordwarp:document') ?? 'null') as unknown;
+    const id = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>).id : null;
+    return typeof id === 'string' ? id : null;
   } catch {
-    return;
-  }
-  if (!serialized) return;
-  try {
-    const parsed = JSON.parse(serialized) as unknown;
-    const record = parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : null;
-    if (record?.id === id) clearLocalFallback();
-  } catch {
-    // A damaged fallback copy has no id to match; leave it to be replaced by the next save.
+    // Storage is blocked, or the copy is damaged and has no id; the next save replaces it.
+    return null;
   }
 }
 

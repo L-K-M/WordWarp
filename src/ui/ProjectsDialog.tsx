@@ -119,6 +119,8 @@ export function ProjectsDialog({
   };
 
   const requestClose = async () => {
+    // Closing now would hide the message when the running action fails.
+    if (busy) return;
     if (!(await commitName())) return;
     finishClose();
   };
@@ -206,6 +208,8 @@ export function ProjectsDialog({
         event.preventDefault();
         void requestClose();
       }}
+      // A browser may close the dialog on a second Escape without asking.
+      onClose={onClose}
       onClick={(event) => {
         if (event.target === event.currentTarget) void requestClose();
       }}

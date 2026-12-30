@@ -1690,6 +1690,8 @@ button:disabled {
    --------------------------------------------------------------------------- */
 
 .projects-dialog {
+  /* The reset at the top of this file removes the margin browsers centre a dialog with. */
+  margin: auto;
   width: min(720px, calc(100vw - 32px));
   max-width: none;
   max-height: min(86vh, 780px);
