@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import { documentStore } from './document-store';
+import type { WordWarpDocument } from '../model/types';
 
 type ViewportMode = 'mobile' | 'tablet' | 'desktop';
 
@@ -86,6 +87,7 @@ export function defaultPresetSizeStep(viewportWidth: number): number {
 
 interface EditorState {
   selectedElementId: string | null;
+  starterTextId: string | null;
   zoom: number;
   pan: { x: number; y: number };
   leftPanelOpen: boolean;
@@ -94,6 +96,8 @@ interface EditorState {
   rackWidth: number;
   presetSizeStep: number;
   selectElement: (id: string | null) => void;
+  startWithDefaultDocument: (document: WordWarpDocument) => void;
+  clearStarterText: () => void;
   setZoom: (zoom: number) => void;
   setPan: (x: number, y: number) => void;
   toggleLeftPanel: () => void;
@@ -106,6 +110,10 @@ interface EditorState {
 
 export const useEditorStore = create<EditorState>((set) => ({
   selectedElementId: documentStore.getState().document.elements[0]?.id ?? null,
+  // Only a document the app itself puts in as a fresh starter gets this marker. Restored, shared,
+  // opened and duplicated documents replace the document without touching it, even when their text
+  // is still the starter copy.
+  starterTextId: documentStore.getState().document.elements[0]?.id ?? null,
   zoom: 1,
   pan: { x: 0, y: 0 },
   leftPanelOpen: initialViewportMode === 'desktop',
@@ -116,6 +124,12 @@ export const useEditorStore = create<EditorState>((set) => ({
     readStoredNumber(PRESET_SIZE_KEY) ?? defaultPresetSizeStep(viewportWidth()),
   ),
   selectElement: (selectedElementId) => set({ selectedElementId }),
+  startWithDefaultDocument: (document) => {
+    documentStore.getState().replaceDocument(document);
+    const firstElementId = document.elements[0]?.id ?? null;
+    set({ selectedElementId: firstElementId, starterTextId: firstElementId });
+  },
+  clearStarterText: () => set({ starterTextId: null }),
   setZoom: (zoom) => set({ zoom: Math.min(4, Math.max(0.1, zoom)) }),
   setPan: (x, y) => set({ pan: { x, y } }),
   toggleLeftPanel: () => set((state) => ({ leftPanelOpen: !state.leftPanelOpen })),

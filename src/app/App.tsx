@@ -83,12 +83,6 @@ export function App() {
   const [serviceWorkerUpdate, setServiceWorkerUpdate] = useState<ServiceWorkerUpdate | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
-  // The store's first document is the untouched starter. A restored or shared document replaces it
-  // before hydration finishes, so this id is the difference between starter copy that should behave
-  // like a placeholder and a user's own text that happens to say "WordWarp".
-  const [starterTextId, setStarterTextId] = useState<string | null>(
-    () => documentStore.getState().document.elements[0]?.id ?? null,
-  );
   const animationTimeRef = useRef(0);
   const autosaveRef = useRef<AutosaveController | null>(null);
   const pendingSearchFocus = useRef(false);
@@ -104,7 +98,10 @@ export function App() {
   const undo = useDocumentStore((state) => state.undo);
   const redo = useDocumentStore((state) => state.redo);
   const selectedElementId = useEditorStore((state) => state.selectedElementId);
+  const starterTextId = useEditorStore((state) => state.starterTextId);
   const selectElement = useEditorStore((state) => state.selectElement);
+  const startWithDefaultDocument = useEditorStore((state) => state.startWithDefaultDocument);
+  const clearStarterText = useEditorStore((state) => state.clearStarterText);
   const zoom = useEditorStore((state) => state.zoom);
   const setZoom = useEditorStore((state) => state.setZoom);
   const leftPanelOpen = useEditorStore((state) => state.leftPanelOpen);
@@ -574,7 +571,7 @@ export function App() {
 
   const updateText = (text: string) => {
     if (!selectedText) return;
-    if (selectedText.id === starterTextId) setStarterTextId(null);
+    if (selectedText.id === starterTextId) clearStarterText();
     updateDocument(
       'Edit text',
       (draft) => {
@@ -873,8 +870,7 @@ export function App() {
           <button className="orb orb-sm orb-aqua" type="button" onClick={() => window.location.reload()}>Retry</button>
           <button className="orb orb-sm orb-lime" type="button" onClick={() => {
             const freshDocument = createDefaultDocument();
-            replaceDocument(freshDocument);
-            selectElement(freshDocument.elements[0]?.id ?? null);
+            startWithDefaultDocument(freshDocument);
             clearShareFragment();
             autosaveRef.current = startAutosave(documentStore, () => pushToast('Autosave is unavailable', 'warning'));
             setRestoreError(null);
