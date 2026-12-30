@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from 'react';
 
 import { documentAnimationDuration, evaluateDocumentAtTime, hasEnabledAnimationTracks } from '../animation/evaluate';
 import { createEffect, EFFECT_KINDS, type EffectKind } from '../effects/defaults';
@@ -85,6 +85,8 @@ export function App() {
   const [isImporting, setIsImporting] = useState(false);
   const [liveMessage, setLiveMessage] = useState('');
   const animationTimeRef = useRef(0);
+  const nudgeAnnounceRef = useRef<number | null>(null);
+  const pendingNudgeRef = useRef<{ id: string; name: string } | null>(null);
   const autosaveRef = useRef<AutosaveController | null>(null);
   const pendingSearchFocus = useRef(false);
   const stampButtonRef = useRef<HTMLButtonElement>(null);
@@ -267,6 +269,45 @@ export function App() {
     ? `Selected ${selectedElement.name}, ${selectedElement.type === 'text' ? 'text' : 'stamp'} layer.`
     : 'No layer selected.';
 
+  const announce = (message: string) => {
+    pendingNudgeRef.current = null;
+    if (nudgeAnnounceRef.current !== null) {
+      window.clearTimeout(nudgeAnnounceRef.current);
+      nudgeAnnounceRef.current = null;
+    }
+    setLiveMessage(message);
+  };
+
+  const announcePendingNudge = () => {
+    const pending = pendingNudgeRef.current;
+    pendingNudgeRef.current = null;
+    if (!pending) return;
+    const latest = documentStore.getState().document.elements.find((element) => element.id === pending.id);
+    if (!latest) return;
+    setLiveMessage(`${pending.name} moved to ${Math.round(latest.transform.x)}, ${Math.round(latest.transform.y)}`);
+  };
+
+  const flushPendingNudge = () => {
+    if (nudgeAnnounceRef.current !== null) {
+      window.clearTimeout(nudgeAnnounceRef.current);
+      nudgeAnnounceRef.current = null;
+    }
+    announcePendingNudge();
+  };
+
+  const onNudgeKeyUp = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key.startsWith('Arrow')) flushPendingNudge();
+  });
+
+  useEffect(() => {
+    const releaseNudge = (event: KeyboardEvent) => onNudgeKeyUp(event);
+    window.addEventListener('keyup', releaseNudge);
+    return () => {
+      window.removeEventListener('keyup', releaseNudge);
+      if (nudgeAnnounceRef.current !== null) window.clearTimeout(nudgeAnnounceRef.current);
+    };
+  }, []);
+
   const inspectorSections = useMemo(() => buildInspector(document, selectedElementId), [document, selectedElementId]);
   const objectInspector = inspectorSections.find((section) => section.category === 'object');
   const effectInspector = inspectorSections.find((section) => section.category === 'effects');
@@ -334,7 +375,7 @@ export function App() {
     });
     const next = document.elements[selectedIndex + 1] ?? document.elements[selectedIndex - 1];
     selectElement(next?.id ?? null);
-    setLiveMessage(`Deleted ${removedName}`);
+    announce(`Deleted ${removedName}`);
   };
 
   const duplicateSelected = () => {
@@ -352,7 +393,7 @@ export function App() {
       draft.elements.splice(index < 0 ? draft.elements.length : index + 1, 0, copy);
     });
     selectElement(copy.id);
-    setLiveMessage(`Duplicated ${source.name}`);
+    announce(`Duplicated ${source.name}`);
   };
 
   const nudgeSelected = (dx: number, dy: number) => {
@@ -366,9 +407,12 @@ export function App() {
         element.transform.y += dy;
       }
     }, `nudge:${selectedElementId}`);
-    setLiveMessage(
-      `${moving.name} moved to ${Math.round(moving.transform.x + dx)}, ${Math.round(moving.transform.y + dy)}`,
-    );
+    pendingNudgeRef.current = { id: moving.id, name: moving.name };
+    if (nudgeAnnounceRef.current !== null) window.clearTimeout(nudgeAnnounceRef.current);
+    nudgeAnnounceRef.current = window.setTimeout(() => {
+      nudgeAnnounceRef.current = null;
+      announcePendingNudge();
+    }, 500);
   };
 
   const focusPresetSearch = () => {
@@ -396,12 +440,14 @@ export function App() {
 
   const focusCanvas = () => window.document.getElementById('design-canvas')?.focus();
   const handleUndo = () => {
+    const before = documentStore.getState().past.length;
     undo();
-    setLiveMessage('Undid last change');
+    if (documentStore.getState().past.length < before) announce('Undid last change');
   };
   const handleRedo = () => {
+    const before = documentStore.getState().future.length;
     redo();
-    setLiveMessage('Redid last change');
+    if (documentStore.getState().future.length < before) announce('Redid last change');
   };
 
   useKeyboardShortcuts({
@@ -415,31 +461,41 @@ export function App() {
     nudge: nudgeSelected,
   }, isHydrated && !isImporting && !isUpdating);
 
+  const focusTextEditor = (selectText: boolean) => {
+    let attempts = 0;
+    const tryFocus = () => {
+      const field = window.document.getElementById('element-content');
+      const visible = field instanceof HTMLTextAreaElement
+        && field.getClientRects().length > 0
+        && window.getComputedStyle(field).visibility !== 'hidden';
+      if (field instanceof HTMLTextAreaElement && visible) {
+        field.focus();
+        if (selectText) field.select();
+        return;
+      }
+      attempts += 1;
+      if (attempts < 12) {
+        requestAnimationFrame(tryFocus);
+        return;
+      }
+      if (!selectText) window.document.getElementById('inspector-panel')?.focus();
+    };
+    requestAnimationFrame(tryFocus);
+  };
+
   const editTextElement = (id: string) => {
     const element = document.elements.find((candidate) => candidate.id === id);
     if (element?.type !== 'text') return;
     selectElement(id);
     setInspectorTab('object');
     if (!rightPanelOpen) toggleRightPanel();
-    requestAnimationFrame(() => {
-      const field = window.document.getElementById('element-content');
-      if (field instanceof HTMLTextAreaElement) {
-        field.focus();
-        field.select();
-      }
-    });
+    focusTextEditor(true);
   };
 
   const skipToEditor = () => {
     if (inspectorTab !== 'object') setInspectorTab('object');
     if (!rightPanelOpen) toggleRightPanel();
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        const field = window.document.getElementById('element-content');
-        if (field instanceof HTMLElement) field.focus();
-        else window.document.getElementById('inspector-panel')?.focus();
-      });
-    });
+    focusTextEditor(false);
   };
 
   const skipToCanvas = () => window.document.getElementById('design-canvas')?.focus();
