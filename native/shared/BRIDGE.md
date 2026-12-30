@@ -16,7 +16,8 @@ inspector, and each layer is rendered on every edit, so the bridge refuses a doc
 than 256 layers, 128 effects or 64 animation tracks on a layer, 1,024 nodes in a path, or more
 than 1 MB as JSON. The add commands stop at the same counts. The message names the count. The
 inspector offers the first 128 nodes of a path warp for editing and names the total; the other
-nodes are kept as they are.
+nodes are kept as they are. A host whose recovery snapshot is refused at start keeps that file
+beside the new snapshot rather than letting the first edit write over it.
 
 ## Commands
 Every command includes type plus the listed properties.

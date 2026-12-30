@@ -91,7 +91,9 @@ to add text; Cmd-0 to fit; Shift-Cmd-E to export.
 ## Local data and security
 
 The current document saves atomically to
-`~/Library/Application Support/WordWarp/native-document.json`. The shared engine
+`~/Library/Application Support/WordWarp/native-document.json`. If the canvas refuses that
+document at the next start, it is kept as `native-document-refused.json` beside the new
+snapshot and the status bar says so. The shared engine
 validates and migrates a recovered or opened document. `.wordwarp` files are plain
 schema-versioned JSON; explicit saves request a validated snapshot after preceding
 edits, so typing immediately before Cmd-S is included.
