@@ -397,6 +397,24 @@ function sparkleTrack(): AnimationTrack {
   return { id: 'sparkle-track', kind: 'sparkle', enabled: true, duration: 2, params: { amount: 16 }, seed: 971 };
 }
 
+/**
+ * A stable, small seed for a preset's procedural texture.
+ *
+ * Applying a preset gives every effect a fresh id, so the historic id-derived texture seed made
+ * the same look produce different grain each time it was applied. Presets now carry a fixed
+ * seed derived from their id and effect position; documents saved before this keep deriving
+ * their seed from the effect id and look unchanged.
+ */
+function presetTextureSeed(presetId: string, effectIndex: number): number {
+  const value = `${presetId}:${effectIndex}`;
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return 1 + ((hash >>> 0) % 1_000_000);
+}
+
 function definePreset(
   id: string,
   name: string,
@@ -407,7 +425,10 @@ function definePreset(
   tags: string[] = [],
   animations: AnimationTrack[] = [],
 ): Preset {
-  effects.forEach((effect, index) => { effect.id = `${id}-${effect.kind}-${index}`; });
+  effects.forEach((effect, index) => {
+    effect.id = `${id}-${effect.kind}-${index}`;
+    if (effect.kind === 'textureOverlay') effect.seed = presetTextureSeed(id, index);
+  });
   return {
     id,
     name,

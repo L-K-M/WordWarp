@@ -175,6 +175,7 @@ export const effectSchema = z.discriminatedUnion('kind', [
   z.object({
     ...effectBase,
     kind: z.literal('textureOverlay'),
+    seed: z.number().int().optional(),
     source: z.discriminatedUnion('type', [
       z.object({ type: z.literal('asset'), assetId: z.string().min(1) }),
       z.object({
