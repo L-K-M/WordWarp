@@ -112,4 +112,90 @@ test.describe('canvas viewport gestures', () => {
     expect(panned.zoom).toBe(zoomed.zoom);
     expect(panned.top).toBeCloseTo(zoomed.top + 20, 1);
   });
+
+  test('re-bases a pinch when a third finger replaces one of the pair', async ({ page }, testInfo) => {
+    const supported = testInfo.project.name === 'chromium' || testInfo.project.name === 'mobile-chromium';
+    test.skip(!supported);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 3 });
+    await page.goto('./');
+    await expect(page.locator('.render-artboard canvas')).toBeVisible();
+
+    const sendTouch = (type: 'touchStart' | 'touchMove' | 'touchEnd', points: Array<[number, number, number]>) => cdp.send(
+      'Input.dispatchTouchEvent',
+      {
+        type,
+        touchPoints: points.map(([id, x, y]) => ({ id, x, y, radiusX: 2, radiusY: 2, force: 1 })),
+      },
+    );
+
+    const box = await artboardBox(page);
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    const initial = await viewportState(page);
+
+    await sendTouch('touchStart', [[1, cx - 40, cy], [2, cx + 40, cy]]);
+    await sendTouch('touchMove', [[1, cx - 80, cy], [2, cx + 80, cy]]);
+    await expect.poll(async () => Number.parseFloat((await viewportState(page)).zoom))
+      .toBeGreaterThan(Number.parseFloat(initial.zoom) * 1.5);
+    const zoomed = await viewportState(page);
+
+    // A third finger lands near the second, then the first lifts. The remaining pair is only 25 px
+    // apart, so continuing with the old 80 px baseline would collapse the zoom.
+    await sendTouch('touchStart', [[1, cx - 80, cy], [2, cx + 80, cy], [3, cx + 55, cy]]);
+    await sendTouch('touchEnd', [[1, cx - 80, cy]]);
+    await sendTouch('touchMove', [[2, cx + 100, cy], [3, cx + 75, cy]]);
+    await expect.poll(async () => (await viewportState(page)).left).toBeCloseTo(zoomed.left + 20, 1);
+    const after = await viewportState(page);
+    expect(after.zoom).toBe(zoomed.zoom);
+    expect(after.top).toBeCloseTo(zoomed.top, 1);
+    await sendTouch('touchEnd', []);
+  });
+
+  test('handles Safari trackpad gesture events without zooming the page', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'chromium');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('./');
+    await expect(page.locator('.render-artboard canvas')).toBeVisible();
+
+    const box = await artboardBox(page);
+    const pointerX = box.x + box.width * 0.25;
+    const pointerY = box.y + box.height * 0.3;
+    const pointUnderPointer = async () => {
+      const rect = await artboardBox(page);
+      return { x: (pointerX - rect.x) / rect.width, y: (pointerY - rect.y) / rect.height };
+    };
+    const before = await pointUnderPointer();
+    const dispatchGesture = (type: string, scale: number) => page.evaluate(({ type, scale, pointerX, pointerY }) => {
+      const viewport = document.querySelector('.canvas-viewport');
+      if (!viewport) throw new Error('Viewport is missing');
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperties(event, {
+        scale: { value: scale },
+        clientX: { value: pointerX },
+        clientY: { value: pointerY },
+      });
+      return !viewport.dispatchEvent(event);
+    }, { type, scale, pointerX, pointerY });
+
+    expect(await dispatchGesture('gesturestart', 1)).toBe(true);
+    expect(await dispatchGesture('gesturechange', 1.5)).toBe(true);
+    await expect.poll(async () => (await viewportState(page)).zoom).toBe('150%');
+    const at150 = await pointUnderPointer();
+    expect(Math.abs(at150.x - before.x)).toBeLessThan(0.01);
+    expect(Math.abs(at150.y - before.y)).toBeLessThan(0.01);
+
+    expect(await dispatchGesture('gesturechange', 2)).toBe(true);
+    await expect.poll(async () => (await viewportState(page)).zoom).toBe('200%');
+    const at200 = await pointUnderPointer();
+    expect(Math.abs(at200.x - before.x)).toBeLessThan(0.01);
+    expect(Math.abs(at200.y - before.y)).toBeLessThan(0.01);
+    expect(await dispatchGesture('gestureend', 2)).toBe(true);
+
+    // A new gesture starts from the current zoom rather than the previous gesture's baseline.
+    expect(await dispatchGesture('gesturestart', 1)).toBe(true);
+    expect(await dispatchGesture('gesturechange', 0.5)).toBe(true);
+    await expect.poll(async () => (await viewportState(page)).zoom).toBe('100%');
+    expect(await dispatchGesture('gestureend', 0.5)).toBe(true);
+  });
 });

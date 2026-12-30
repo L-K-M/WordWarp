@@ -64,6 +64,8 @@ interface DragState {
 }
 
 interface PinchState {
+  /** The two touch ids this baseline was measured for. */
+  ids: [number, number];
   startDistance: number;
   /** Midpoint at pinch start, relative to the viewport content-box centre. */
   startMid: Point;
@@ -182,23 +184,38 @@ export function DocumentCanvas({
     const clientPoint = (event: PointerEvent): Point => [event.clientX, event.clientY];
 
     const beginPinch = () => {
-      const points = [...touches.values()];
-      const first = points[0];
-      const second = points[1];
+      const entries = [...touches.entries()];
+      const first = entries[0];
+      const second = entries[1];
       if (!first || !second) return;
+      const [firstId, firstPoint] = first;
+      const [secondId, secondPoint] = second;
       const { centerX, centerY } = canvasViewportCenter(viewport);
       const live = liveRef.current;
       pinchRef.current = {
-        startDistance: Math.hypot(first[0] - second[0], first[1] - second[1]),
+        ids: [firstId, secondId],
+        startDistance: Math.hypot(firstPoint[0] - secondPoint[0], firstPoint[1] - secondPoint[1]),
         startMid: [
-          (first[0] + second[0]) / 2 - centerX,
-          (first[1] + second[1]) / 2 - centerY,
+          (firstPoint[0] + secondPoint[0]) / 2 - centerX,
+          (firstPoint[1] + secondPoint[1]) / 2 - centerY,
         ],
         startZoom: live.zoom,
         startPan: live.pan,
         centerX,
         centerY,
       };
+    };
+
+    // If the active pair changed, measure a fresh baseline from the current zoom/pan and the new
+    // pair's current positions; otherwise the next move scales against the old pair's distance.
+    const syncPinchPair = () => {
+      const ids = [...touches.keys()];
+      const current = pinchRef.current;
+      if (ids.length < 2) {
+        pinchRef.current = null;
+        return;
+      }
+      if (!current || current.ids[0] !== ids[0] || current.ids[1] !== ids[1]) beginPinch();
     };
 
     const updatePinch = () => {
@@ -238,7 +255,7 @@ export function DocumentCanvas({
           dragRef.current = null;
           liveRef.current.onTransformCancel?.();
         }
-        // Move both pointers' capture to the viewport before their next move, so the remaining
+        // Move the pointers' capture to the viewport before their next move, so the remaining
         // canvas drag handlers stop seeing them even if a finger leaves the artboard.
         for (const id of touches.keys()) {
           try {
@@ -247,10 +264,18 @@ export function DocumentCanvas({
             // A pointer that already ended cannot be captured; the next move simply has no pair.
           }
         }
-        beginPinch();
+        syncPinchPair();
       } else if (touches.size > 2) {
         event.preventDefault();
         event.stopPropagation();
+        for (const id of touches.keys()) {
+          try {
+            if (!viewport.hasPointerCapture(id)) viewport.setPointerCapture(id);
+          } catch {
+            // A pointer that already ended cannot be captured.
+          }
+        }
+        syncPinchPair();
       }
     };
 
@@ -269,7 +294,9 @@ export function DocumentCanvas({
       if (!pinchRef.current) return;
       event.preventDefault();
       event.stopPropagation();
-      if (touches.size < 2) pinchRef.current = null;
+      // Lifting one of the two active fingers leaves the remaining pair to continue from a fresh
+      // baseline, so the next move does not snap zoom or position back to the old pair's values.
+      syncPinchPair();
     };
 
     viewport.addEventListener('pointerdown', onPointerDown, { capture: true });
