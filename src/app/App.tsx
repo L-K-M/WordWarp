@@ -6,7 +6,6 @@ import {
   MAX_GRADIENT_STOPS, MIN_GRADIENT_STOPS, toGradientPaint, toSolidPaint, withAddedStop, withRemovedStop,
 } from '../effects/paint-edit';
 import { downloadAnimation, exportAnimation } from '../export/animation';
-import { canCopyImages } from '../export/clipboard';
 import { exportErrorMessage } from '../export/errors';
 import { downloadPng, exportPng } from '../export/png';
 import { createDefaultDocument, createDefaultTextElement, createStampElement, STAMP_LABELS } from '../model/defaults';
@@ -38,6 +37,7 @@ import { ExportCopyButton } from '../ui/ExportCopyButton';
 import { FontPicker } from '../ui/FontPicker';
 import { PresetPreview } from '../ui/PresetPreview';
 import { RackResizer } from '../ui/RackResizer';
+import { canCopyImages } from '../export/clipboard';
 import { useKeyboardShortcuts } from './useKeyboardShortcuts';
 
 const presetCategories = PRESET_CATEGORY_TABS;
