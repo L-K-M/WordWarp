@@ -1029,7 +1029,7 @@ export function App() {
           <img className="brand-logo" src={brandLogo} alt="" />
         </button>
 
-        <div className="history-actions" aria-label="History controls">
+        <div className="history-actions" role="group" aria-label="History controls">
           <button className="orb orb-sm orb-grape" type="button" onClick={undo} disabled={pastCount === 0} title="Undo (Ctrl+Z)">
             Undo
           </button>
@@ -1038,16 +1038,18 @@ export function App() {
           </button>
         </div>
 
+        <button className="share-button orb orb-sm orb-aqua" type="button" onClick={() => void handleShare()}>Share</button>
+
         <div className="topbar-actions">
           <button
-            className="panel-toggle orb orb-sm orb-berry"
+            className="panel-toggle panel-toggle-presets orb orb-sm orb-berry"
             type="button"
             onClick={toggleLeftPanel}
             aria-expanded={leftPanelOpen}
             aria-controls="preset-panel"
           >Presets</button>
           <button
-            className="panel-toggle orb orb-sm orb-tangerine"
+            className="panel-toggle panel-toggle-inspector orb orb-sm orb-tangerine"
             type="button"
             onClick={toggleRightPanel}
             aria-expanded={rightPanelOpen}
@@ -1060,7 +1062,6 @@ export function App() {
             aria-expanded={projectsOpen}
             onClick={() => setProjectsOpen(true)}
           >Projects</button>
-          <button className="orb orb-sm orb-aqua" type="button" onClick={() => void handleShare()}>Share</button>
           <select
             className="export-format jelly-select"
             aria-label="Export format"
@@ -1072,7 +1073,7 @@ export function App() {
             <option value="gif">GIF</option>
           </select>
           <select
-            className="export-format jelly-select"
+            className="export-format export-scale jelly-select"
             aria-label="Export resolution"
             value={exportScale}
             onChange={(event) => setExportScale(Number(event.target.value))}
@@ -1082,8 +1083,16 @@ export function App() {
             <option value={3}>3x</option>
             <option value={4}>4x</option>
           </select>
-          <button className="export-button orb orb-lg orb-sun" type="button" onClick={() => void handleExport()} disabled={isExporting}>
-            {isExporting ? `${Math.round(exportProgress * 100)}%` : `Export ${exportFormat.toUpperCase()}`} <span aria-hidden="true">✦</span>
+          <button
+            className="export-button orb orb-lg orb-sun"
+            type="button"
+            aria-label={`Export ${exportFormat.toUpperCase()}`}
+            onClick={() => void handleExport()}
+            disabled={isExporting}
+          >
+            {isExporting ? `${Math.round(exportProgress * 100)}%` : (
+              <>Export <span className="export-format-name">{exportFormat.toUpperCase()}</span></>
+            )} <span className="export-star" aria-hidden="true">✦</span>
           </button>
           <a className="licenses-link" href={`${import.meta.env.BASE_URL}licenses/index.html`} target="_blank" rel="noopener">Licenses</a>
         </div>
@@ -1524,6 +1533,9 @@ export function App() {
               <summary>Background paint</summary>
               <InspectorSectionControls section={canvasInspector.children!.find((section) => section.label === 'Background')!} {...inspectorControls} />
             </details>
+            <p className="inspector-hint canvas-licenses">
+              Works offline. <a href={`${import.meta.env.BASE_URL}licenses/index.html`} target="_blank" rel="noopener">Licenses and third-party notices</a>
+            </p>
           </section>
           </div>
         </aside>
