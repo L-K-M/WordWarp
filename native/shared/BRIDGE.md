@@ -36,6 +36,7 @@ Document/state layer order is back to front; native lists display it reversed.
 - state {state:State}: document/history/selection updates.
 - view {view:View}: viewport/playback updates, no autosave required.
 - rendered {revision,width,height}.
+- render-failed {message}: the preview renderer failed. The canvas shows the message itself.
 - document {id,document}: response to getDocument.
 - restored {id?:string}: successful restore/new.
 - exportProgress {id,progress:number}: 0…1.
@@ -66,7 +67,8 @@ Open/restore use existing schema migrations. Preview/export share rendering. Ges
 bounded undo transactions. Saved .wordwarp files are plain document JSON, interoperable
 with web editor; document schema remains version 3. Exports snapshot at receipt. Animation
 reports budget-adjusted frame rates. Hosts validate request IDs/base64 and use native file dialogs.
-Bundled font choices render offline. Missing imported fonts produce a useful error.
+Bundled font choices render offline. A document that names a font that is not bundled is
+refused with an explanation.
 
 Hosts must reconcile pending field values with state acknowledgements so earlier
 events cannot overwrite newer native input. A recovery snapshot that retains drafts

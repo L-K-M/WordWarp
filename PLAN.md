@@ -4,7 +4,8 @@
 > type. Compose elements on a canvas, export a genuinely transparent PNG — shadows and glows
 > included — plus animated APNG/GIF.
 
-**Status:** v1 implemented through the five-PR roadmap; this document remains the architecture reference.
+**Status:** Version 0.1.0 is released. This document is the design reference, not a description
+of the code; [What is implemented](#what-is-implemented) says where the two differ.
 **Repo:** `L-K-M/WordWarp` · **Branch:** `main`
 
 > **Naming note.** The brief calls the tool "WordWrap"; the repository is `WordWarp`. This document
@@ -14,8 +15,40 @@
 
 ---
 
+## What is implemented
+
+WordWarp 0.1.0 is a client-only PWA, and the same canvas runs inside native macOS, Android and
+Ubuntu editors (see [Native editors](#native-editors-september-2026)). The sections that follow
+are the design it was built against. Where they describe more than the code holds, the code is
+what ships:
+
+- **Rendering** is a Canvas2D renderer on the CPU (`src/render/fallback2d`), copied to the screen
+  through WebGL2 (`src/render/gl/presenter.ts`). There is no field-based shader graph, no
+  render-graph cache and no raster worker.
+- **Text** is measured and drawn with the browser's text APIs. HarfBuzz, opentype.js and font
+  import are not in the code. The catalog holds twelve bundled display fonts, the interface font
+  and some system fonts.
+- **Warps** deform the rasterized text or stamp as a bitmap: 41 preset envelopes, perspective,
+  mesh and path. `keepUpright` has no effect.
+- **Geometry** works from distance fields computed on the CPU. Clipper2 is not used.
+- **Stack**: React 19, Zustand 5 with Immer, Zod 4, Vite 8 (Rolldown), Tailwind v4 beside a
+  hand-written stylesheet, UPNG.js, gifenc, fast-png and idb. Radix and react-colorful are not
+  in the code.
+- **Persistence** autosaves one active document to IndexedDB. There is no list of recent
+  documents and no thumbnail store. A `.wordwarp` file is plain JSON, not a zip.
+- **Sharing** puts the deflated document in the URL fragment, up to 8,000 characters.
+- **Export** renders a PNG in a worker, with a main-thread fallback, and the frames of an APNG or
+  GIF on the main thread, encoded in a worker. One canvas may hold up to 16,384 pixels a side and
+  64 megapixels; beyond 4,096 pixels a side or 16.7 megapixels the image is tiled, and a
+  reflection effect is refused there. The file is downloaded through a link. There is no
+  save-file picker and no copy-to-clipboard export.
+- **Animation** is 14 procedural track kinds, evaluated on the CPU. There is no staggering by
+  character.
+- **Testing** covers Chromium and WebKit, not Firefox. The interface is English only.
+
 ## Table of contents
 
+- [What is implemented](#what-is-implemented)
 1. [Vision and positioning](#1-vision-and-positioning)
 2. [Competitive research](#2-competitive-research)
 3. [Design principles](#3-design-principles)
