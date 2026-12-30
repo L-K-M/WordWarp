@@ -595,6 +595,20 @@ button:disabled {
   text-shadow: 0 2px 0 rgb(0 0 0 / 30%);
 }
 
+.panel-heading-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.surprise-button {
+  min-width: 0;
+  gap: 5px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
 .panel-heading .count {
   display: grid;
   min-width: 40px;
@@ -718,11 +732,72 @@ button:disabled {
   min-width: 54px;
 }
 
+.preset-tile {
+  position: relative;
+  min-width: 0;
+}
+
 .preset-card {
+  display: block;
+  width: 100%;
   min-width: 0;
   padding: 0;
   text-align: left;
   background: transparent;
+}
+
+/* The heart is a sibling of the apply button because buttons cannot nest. Its hit square is larger
+   than the drawn circle, and the visible heart keeps the pill shape of the rack's other controls. */
+.preset-favourite {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  z-index: 2;
+  display: grid;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  place-items: center;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.preset-favourite > span {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border: 2px solid rgb(255 255 255 / 75%);
+  border-radius: 50%;
+  color: #fff;
+  font-size: 17px;
+  line-height: 1;
+  background: rgb(8 42 48 / 80%);
+  box-shadow: 0 3px 8px rgb(0 0 0 / 35%);
+  transition: transform 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.preset-favourite:hover > span,
+.preset-favourite:focus-visible > span {
+  color: #c81e6b;
+  background: #fff;
+  transform: scale(1.08);
+}
+
+.preset-favourite[aria-pressed="true"] > span {
+  border-color: var(--yellow);
+  color: #c81e6b;
+  background: #fff;
+}
+
+.rack-empty {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+
+.rack-empty p {
+  margin: 0;
 }
 
 .preset-preview {
@@ -1997,6 +2072,15 @@ button:disabled {
     bottom: 84px;
   }
 
+  .preset-panel .panel-heading {
+    padding: 0 14px;
+    font-size: 17px;
+  }
+
+  .preset-panel .panel-heading .count {
+    display: none;
+  }
+
   .canvas-status {
     display: none;
   }
@@ -2068,6 +2152,19 @@ button:disabled {
   .font-picker-button,
   .effect-list button {
     min-height: 44px;
+  }
+
+  .preset-favourite {
+    top: 0;
+    right: 0;
+    width: 44px;
+    height: 44px;
+  }
+
+  .preset-favourite > span {
+    width: 34px;
+    height: 34px;
+    font-size: 19px;
   }
 
   .effect-color-controls input[type="color"] {

@@ -24,8 +24,11 @@ import brandLogo from '../assets/brand/wordwarp-logo.png';
 import { startAutosave, type AutosaveController } from '../persistence/autosave';
 import { loadActiveDocument, saveDocument } from '../persistence/database';
 import { applyPresetToElement, BUILT_IN_PRESETS } from '../presets/library';
+import {
+  filterPresetLibrary, pickSurprisePreset, readFavouriteIds, toggleFavouriteId, writeFavouriteIds,
+} from '../presets/discovery';
 import { PRESET_CATEGORY_TABS } from '../presets/types';
-import type { Preset, PresetCategory } from '../presets/types';
+import type { Preset, PresetFilter } from '../presets/types';
 import { buildShareUrl, decodeShareFragment } from '../share/url';
 import { subscribeToServiceWorkerUpdate, type ServiceWorkerUpdate } from '../service-worker-update';
 import { documentStore, useDocumentStore } from '../state/document-store';
@@ -39,6 +42,7 @@ import { RackResizer } from '../ui/RackResizer';
 import { useKeyboardShortcuts } from './useKeyboardShortcuts';
 
 const presetCategories = PRESET_CATEGORY_TABS;
+const BUILT_IN_PRESET_IDS = new Set(BUILT_IN_PRESETS.map((preset) => preset.id));
 
 /** The side of the square viewBox a stamp's menu icon is drawn into. */
 const STAMP_ICON_BOX = 40;
@@ -72,7 +76,8 @@ export function App() {
   const [newEffectKind, setNewEffectKind] = useState<EffectKind>('stroke');
   const [stampMenuOpen, setStampMenuOpen] = useState(false);
   const [presetQuery, setPresetQuery] = useState('');
-  const [presetCategory, setPresetCategory] = useState<PresetCategory | 'all'>('all');
+  const [presetCategory, setPresetCategory] = useState<PresetFilter>('all');
+  const [favouriteIds, setFavouriteIds] = useState<string[]>(() => readFavouriteIds(BUILT_IN_PRESET_IDS));
   const [exportFormat, setExportFormat] = useState<ExportFormat>('png');
   const [exportScale, setExportScale] = useState(2);
   const [exportProgress, setExportProgress] = useState(0);
@@ -84,6 +89,8 @@ export function App() {
   const [isUpdating, setIsUpdating] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const animationTimeRef = useRef(0);
+  // A fresh document already wears Chrome Classic, so the first surprise should move away from it.
+  const lastPresetIdRef = useRef<string | null>('chrome-classic');
   const autosaveRef = useRef<AutosaveController | null>(null);
   const pendingSearchFocus = useRef(false);
   const stampButtonRef = useRef<HTMLButtonElement>(null);
@@ -579,13 +586,73 @@ export function App() {
     );
   };
 
-  const applyPreset = (preset: Preset) => {
-    if (!selectedElement) return;
-    updateDocument(`Apply ${preset.name}`, (draft) => {
-      const element = draft.elements.find((candidate) => candidate.id === selectedElement.id);
-      if (element?.type !== 'text' && element?.type !== 'shape') return;
-      applyPresetToElement(element, preset);
+  /**
+   * Apply a style to what the visitor is looking at.
+   *
+   * Usually that is the selected text or stamp. With nothing selected the rack still responds by
+   * styling the topmost unlocked layer, and an empty document gets a text layer carrying the
+   * style in the same undo step rather than a click that appears to do nothing. A locked
+   * selection is respected with a message instead of silently changing locked artwork.
+   */
+  const applyPreset = (preset: Preset): boolean => {
+    if (selectedElement?.locked) {
+      pushToast('Unlock this layer before styling it.', 'warning');
+      return false;
+    }
+    const selectedStylable = selectedElement && (selectedElement.type === 'text' || selectedElement.type === 'shape')
+      ? selectedElement
+      : undefined;
+    const fallback = [...document.elements].reverse().find(
+      (element) => element.id !== selectedElementId
+        && !element.locked
+        && (element.type === 'text' || element.type === 'shape'),
+    );
+    const target = selectedStylable ?? fallback;
+    if (target) {
+      updateDocument(`Apply ${preset.name}`, (draft) => {
+        const element = draft.elements.find((candidate) => candidate.id === target.id);
+        if (element?.type !== 'text' && element?.type !== 'shape') return;
+        applyPresetToElement(element, preset);
+      });
+      if (target.id !== selectedElementId) selectElement(target.id);
+      lastPresetIdRef.current = preset.id;
+      return true;
+    }
+    if (document.elements.some((element) => element.locked)) {
+      pushToast('Unlock a layer before styling it.', 'warning');
+      return false;
+    }
+    const element = createDefaultTextElement();
+    element.text = 'New warp';
+    element.name = element.text;
+    element.transform.x = document.canvas.width / 2;
+    element.transform.y = document.canvas.height / 2;
+    applyPresetToElement(element, preset);
+    updateDocument(`Add text with ${preset.name}`, (draft) => {
+      draft.elements.push(element);
     });
+    selectElement(element.id);
+    lastPresetIdRef.current = preset.id;
+    return true;
+  };
+
+  const surpriseMe = () => {
+    const preset = pickSurprisePreset(BUILT_IN_PRESETS, lastPresetIdRef.current);
+    if (!preset) return;
+    if (applyPreset(preset)) {
+      pushToast(`Surprise: ${preset.name}. Undo goes back to your last look.`, 'success');
+    }
+  };
+
+  const toggleFavourite = (presetId: string) => {
+    const next = toggleFavouriteId(favouriteIds, presetId);
+    setFavouriteIds(next);
+    writeFavouriteIds(next);
+  };
+
+  const clearPresetFilters = () => {
+    setPresetQuery('');
+    setPresetCategory('all');
   };
 
   /**
@@ -638,12 +705,10 @@ export function App() {
       </section>
   );
 
-  const visiblePresets = BUILT_IN_PRESETS.filter((preset) => {
-    const categoryMatches = presetCategory === 'all' || preset.category === presetCategory;
-    const query = presetQuery.trim().toLocaleLowerCase();
-    const queryMatches = !query || `${preset.name} ${preset.tags.join(' ')}`.toLocaleLowerCase().includes(query);
-    return categoryMatches && queryMatches;
-  });
+  const visiblePresets = useMemo(
+    () => filterPresetLibrary(BUILT_IN_PRESETS, presetCategory, presetQuery, new Set(favouriteIds)),
+    [favouriteIds, presetCategory, presetQuery],
+  );
 
   const toggleEffect = (effectId: string) => {
     if (!selectedElement) return;
@@ -960,7 +1025,17 @@ export function App() {
         <aside id="preset-panel" className="preset-panel" aria-label="Preset library">
           <div className="panel-heading">
             <span>STYLE RACK</span>
-            <span className="count">{String(visiblePresets.length).padStart(2, '0')}</span>
+            <span className="panel-heading-tools">
+              <button
+                className="orb orb-xs orb-sun surprise-button"
+                type="button"
+                onClick={surpriseMe}
+                title="Apply a random finished style. Undo brings the last look back."
+              >
+                <span aria-hidden="true">✦</span> Surprise me
+              </button>
+              <span className="count">{String(visiblePresets.length).padStart(2, '0')}</span>
+            </span>
           </div>
           <label className="search-field jelly-field-wrap">
             <span className="sr-only">Search presets</span>
@@ -1006,22 +1081,48 @@ export function App() {
             </span>
           </div>
           <div className="preset-grid">
-            {visiblePresets.map((preset) => (
-              <button
-                className="preset-card"
-                key={preset.name}
-                type="button"
-                onClick={() => applyPreset(preset)}
-              >
-                <PresetPreview key={preset.id} preset={preset} swatch={swatchGradient(preset.preview)} />
-                <span className="preset-meta">
-                  <strong>{preset.name}</strong>
-                  <small>{preset.category.toUpperCase()}{preset.animated ? ' / MOTION' : ''}</small>
-                </span>
-              </button>
-            ))}
+            {visiblePresets.map((preset) => {
+              const favourite = favouriteIds.includes(preset.id);
+              return (
+                <div className="preset-tile" key={preset.id}>
+                  <button
+                    className="preset-card"
+                    type="button"
+                    onClick={() => applyPreset(preset)}
+                  >
+                    <PresetPreview preset={preset} swatch={swatchGradient(preset.preview)} />
+                    <span className="preset-meta">
+                      <strong id={`preset-name-${preset.id}`}>{preset.name}</strong>
+                      <small>{preset.category.toUpperCase()}{preset.animated ? ' / MOTION' : ''}</small>
+                    </span>
+                  </button>
+                  <button
+                    className="preset-favourite"
+                    type="button"
+                    aria-pressed={favourite}
+                    aria-label={favourite ? 'Remove from favourites' : 'Add to favourites'}
+                    aria-describedby={`preset-name-${preset.id}`}
+                    title={favourite ? 'Remove from favourites' : 'Add to favourites'}
+                    onClick={() => toggleFavourite(preset.id)}
+                  >
+                    <span aria-hidden="true">{favourite ? '♥' : '♡'}</span>
+                  </button>
+                </div>
+              );
+            })}
           </div>
-          {visiblePresets.length === 0 && <p className="foundation-note">No styles match this search.</p>}
+          {visiblePresets.length === 0 && (
+            <div className="foundation-note rack-empty">
+              <p>
+                {presetCategory === 'favourites' && !presetQuery.trim()
+                  ? 'No favourites yet. Tap the heart on a style to keep it here.'
+                  : 'No styles match this search.'}
+              </p>
+              <button className="orb orb-xs orb-aqua" type="button" onClick={clearPresetFilters}>
+                Show all styles
+              </button>
+            </div>
+          )}
         </aside>
 
         {/* Only the three-column desktop layout has a rack edge to drag: below 1051px the rack is
