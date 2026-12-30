@@ -188,7 +188,7 @@ jobs:
       - name: Upload verified macOS app
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: wordwarp-native-macos-${{ matrix.arch }}-${{ github.sha }}-${{ github.run_attempt }}
+          name: wordwarp-native-macos-${{ matrix.arch }}-${{ github.sha }}
           path: |
             artifacts/native/WordWarp-macos-${{ matrix.arch }}.zip
             artifacts/native/WordWarp-macos-${{ matrix.arch }}.zip.sha256
@@ -250,7 +250,7 @@ jobs:
       - name: Upload verified Android debug APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: wordwarp-native-android-${{ github.sha }}-${{ github.run_attempt }}
+          name: wordwarp-native-android-${{ github.sha }}
           path: |
             artifacts/native/WordWarp-android-debug.apk
             artifacts/native/WordWarp-android-debug.apk.sha256
@@ -321,7 +321,7 @@ jobs:
       - name: Upload verified Ubuntu package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: wordwarp-native-linux-${{ github.sha }}-${{ github.run_attempt }}
+          name: wordwarp-native-linux-${{ github.sha }}
           path: |
             artifacts/native/WordWarp-linux-all.deb
             artifacts/native/WordWarp-linux-all.deb.sha256
@@ -350,10 +350,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # Package names carry no run attempt: this job and the release take the newest
+      # package of each name, also when only some of the jobs ran again.
       - name: Download verified Ubuntu package
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: wordwarp-native-linux-${{ github.sha }}-${{ github.run_attempt }}
+          name: wordwarp-native-linux-${{ github.sha }}
           path: deb
 
       - name: Repack it
@@ -382,7 +384,7 @@ jobs:
       - name: Upload verified package
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: wordwarp-native-rpm-${{ github.sha }}-${{ github.run_attempt }}
+          name: wordwarp-native-rpm-${{ github.sha }}
           path: |
             artifacts/native/WordWarp-linux.noarch.rpm
             artifacts/native/WordWarp-linux.noarch.rpm.sha256
@@ -434,7 +436,7 @@ jobs:
       - name: Upload verified Flatpak bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: wordwarp-native-flatpak-${{ github.sha }}-${{ github.run_attempt }}
+          name: wordwarp-native-flatpak-${{ github.sha }}
           path: |
             artifacts/native/WordWarp-linux.flatpak
             artifacts/native/WordWarp-linux.flatpak.sha256
