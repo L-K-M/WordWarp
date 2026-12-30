@@ -608,7 +608,7 @@ export const BUILT_IN_PRESETS: Preset[] = [
     // The top of the gloss is pale by design, so a deeper blue keyline keeps the letter from
     // dissolving into a white or transparent ground.
     glow('#7ec8ff', 15, 0.4), fill(gradient(['#eef8ff', '#bfe3ff', '#5aa9e6', '#1b6ca8'])),
-    innerGlow('#ffffff', 13, 0.6), stroke(2.5, '#1f5d8f'), reflection(),
+    innerGlow('#ffffff', 13, 0.6), stroke(3, '#1a5686'), reflection(),
   ], none(), ['gloss', 'web']),
   definePreset('millennium-chrome', 'Millennium Chrome', 'y2k', ['#f4fbff', '#c2d8ea', '#7d95ad', '#f0f8ff'], [
     // Frutiger-era brushed aluminium: the same banded construction as the metal shelf, washed
@@ -678,7 +678,7 @@ export const BUILT_IN_PRESETS: Preset[] = [
     // Warm beige card with a debossed edge and a hairline ink boundary, so the impressed word is
     // still legible against a pale or transparent ground without turning into an outlined style.
     fill(solid('#d0c3ad')), innerShadow('#3a3226', 3, 7, 0.7), innerGlow('#ffffff', 5, 0.55),
-    stroke(1.2, '#a99a80'),
+    stroke(2.5, '#6b5c45'),
   ], none(), ['paper', 'emboss']),
   definePreset('inflated-balloon', 'Inflated Balloon', 'dimensional', ['#ff4d6d', '#ffffff', '#a91039', '#ffb1c0'], [
     shadow('#8a0f31', 10, 16, 0.5), fill(gradient(['#ffffff', '#ff9aad', '#ff4d6d', '#a91039'])), bevel(30, 'pillow', 220), innerGlow('#ffffff', 14, 0.7),
@@ -692,7 +692,7 @@ export const BUILT_IN_PRESETS: Preset[] = [
       shadow: { color: [0.5, 0.65, 0.8, 1], blendMode: 'multiply', opacity: 0.35 },
     }),
     texture('grain', 0.08),
-    Object.assign(stroke(2.5, '#3f7fa8'), { opacity: 0.9 }),
+    Object.assign(stroke(4.5, '#235f82'), { opacity: 0.95 }),
     reflection(0.35, 0.2),
   ], none(), ['glass', 'glassmorphism', 'modern']),
   definePreset('clay', 'Clay', 'dimensional', ['#f6cdbd', '#e0a18b', '#b86a52', '#4a1f12'], [
@@ -735,7 +735,7 @@ export const BUILT_IN_PRESETS: Preset[] = [
   definePreset('vhs-title-card', 'VHS Title Card', 'synthwave', ['#ffffff', '#00e5ff', '#ff00a0', '#1a1a2e'], [
     // White card lettering needs a solid keyline before it can sit on a light ground; the cyan
     // and magenta plates still supply the tracking error outside it.
-    vhsShadow('#00e5ff', 90), vhsShadow('#ff00a0', 270), fill(solid('#f4f6ff')), stroke(2.5, '#0b0c12'),
+    vhsShadow('#00e5ff', 90), vhsShadow('#ff00a0', 270), fill(solid('#f4f6ff')), stroke(3, '#0b0c12'),
   ], warp('textSlantUp', 0.3), ['vhs', 'title']),
   definePreset('arcade-cabinet', 'Arcade Cabinet', 'synthwave', ['#ff00a0', '#ffffff', '#ffe600', '#14061f'], [
     glow('#ff00a0', 30, 0.75), fill(gradient(['#ffe600', '#ff5e00', '#ff00a0'], 100)), stroke(6, '#ff00a0'), stroke(2, '#ffffff'),
@@ -837,7 +837,7 @@ export const BUILT_IN_PRESETS: Preset[] = [
     // rather than "shiny".
     shadow('#08121c', 16, 26, 0.42), fill(solid('#cfe4f2', 0.72)), pillowBevel(26, 300, '#ffffff'),
     innerGlow('#ffffff', 9, 0.85), satin('#9fd4ff', 0.3),
-    stroke(2.5, '#4f7f9e'), stroke(1.4, '#ffffff'),
+    stroke(4.5, '#33627e'), stroke(1.4, '#ffffff'),
     dispersion(3, 0.55),
   ], none(), ['glass', 'translucent', 'liquid', 'refraction']),
   definePreset('prism-glass', 'Prism Glass', 'dimensional', ['#ff7ae0', '#7affd8', '#7ab8ff', '#0b0f1c'], [
@@ -846,7 +846,7 @@ export const BUILT_IN_PRESETS: Preset[] = [
     // washed out.
     shadow('#05070f', 12, 24, 0.5),
     glow('#8affe0', 22, 0.4), fill(solid('#dbe9f7', 0.68)), pillowBevel(24, 320, '#ffffff'),
-    innerGlow('#ffd7f5', 12, 0.7), stroke(2.5, '#6c5aa8'), stroke(1.4, '#ffffff'),
+    innerGlow('#ffd7f5', 12, 0.7), stroke(4.5, '#59448f'), stroke(1.4, '#ffffff'),
     dispersion(9, 0.9),
   ], none(), ['glass', 'prism', 'iridescent', 'dispersion']),
   definePreset('frosted-ice', 'Frosted Ice', 'dimensional', ['#eaf7ff', '#a7d8f0', '#4d7f9e', '#0d1c26'], [
@@ -855,7 +855,7 @@ export const BUILT_IN_PRESETS: Preset[] = [
     // edge keeps the ice readable on a bright page.
     shadow('#061019', 14, 22, 0.45), fill(gradient(['#e8f7ff', '#9ad2ee', '#4f88ab'], 168)),
     pillowBevel(22, 260, '#ffffff'), texture('noise', 0.22), innerGlow('#ffffff', 14, 0.6),
-    stroke(2.5, '#2f6485'), stroke(1.4, '#e6f6ff'), dispersion(2, 0.35),
+    stroke(4.5, '#24506f'), stroke(1.4, '#e6f6ff'), dispersion(2, 0.35),
   ], none(), ['glass', 'ice', 'frost', 'winter']),
   definePreset('pixel-arcade', 'Pixel Arcade', 'nineties', ['#ffe14d', '#ff5e00', '#d81159', '#1b0f2b'], [
     // The stack ahead of the block pass is deliberately ordinary -- a ramp, an outline, a hard
@@ -918,7 +918,7 @@ export const BUILT_IN_PRESETS: Preset[] = [
     // A tall arch keeps the swirled rainbow readable as a word. The full circle mapping wrapped
     // the whole line around a ring and overlapped its own letters into an unreadable loop.
     shadow('#5c0f2e', 7, 8, 0.45), fill(gradient(['#ff2e63', '#ff9f1c', '#ffe600', '#39ff14', '#00e5ff', '#a84dff'], 0, 'angular')),
-    bevel(8, 'inner', 170), innerGlow('#ffffff', 9, 0.65), stroke(2, '#ffffff'),
+    bevel(8, 'inner', 170), innerGlow('#ffffff', 9, 0.65), stroke(4.5, '#3a1230'), stroke(1.6, '#ffffff'),
   ], warp('textArchUp', 0.86, 0.72), ['candy', 'rainbow', 'swirl', 'animated'], [
     { id: 'lollipop-hue', kind: 'hueCycle', enabled: true, duration: 4, params: {}, seed: 77 },
   ]),
@@ -942,7 +942,7 @@ export const BUILT_IN_PRESETS: Preset[] = [
     // Still translucent, but tinted enough to show on a pale page, with a cool spectral rim where
     // the white outline used to disappear.
     glow('#aab8ff', 22, 0.55), shadow('#3a4268', 8, 8, 0.3), fill(solid('#eaf0ff', 0.86)), satin('#7d8fd4', 0.5),
-    stroke(2, '#8796c9'),
+    stroke(4, '#5967a3'),
   ], warp('textWave1', 0.5, 0.6), ['ghost', 'spectral'], [
     { id: 'ghost-flicker', kind: 'neonFlicker', enabled: true, duration: 1.6, params: {}, seed: 13 },
   ]),
