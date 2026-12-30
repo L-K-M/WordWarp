@@ -121,9 +121,9 @@ GHCR and GitHub Releases use the built-in `GITHUB_TOKEN`; no deployment token is
 
 ## Dependabot and repository settings
 
-Dependabot checks npm, GitHub Actions, and Docker weekly. Enable the dependency graph, vulnerability
-alerts, and security updates in repository settings. When the repository plan permits protection,
-require every CI job on `main`; do not require external GLM review.
+Dependabot checks npm, GitHub Actions, Docker and the Android Gradle dependencies weekly. Enable
+the dependency graph, vulnerability alerts, and security updates in repository settings. When the
+repository plan permits protection, require every CI job on `main`; do not require external GLM review.
 
 The first GHCR package normally inherits private visibility. Make it public separately if anonymous
 pulls are desired. The `release` and `github-pages` environments may be protected with reviewer rules.
@@ -140,6 +140,6 @@ pulls are desired. The `release` and `github-pages` environments may be protecte
 | Native bridge tests inherit the web base path | Keep `vite.native.config.ts` on both the build and preview commands. |
 | Ubuntu app fails in a headless test | Use the packaged runtime dependencies, D-Bus/Xvfb, and CI's software-rendering environment. |
 | New Android CI APK will not update an older install | CI debug signing keys can differ between runners. Save documents before uninstalling the old debug build. |
-| Native package is missing from a GitHub Release | Native publication is not enabled; download the verified package from its successful CI run. |
+| Native package is missing from a GitHub Release | The publisher job attaches the native packages of the same CI run and refuses to publish without them, so the Release was not created. Read that job's log. The packages of a passed `native-*` job stay downloadable for 14 days. |
 | Release version gate fails | Re-cut with `scripts/release.sh`; tag, package, lockfile, and main history must agree. |
 | Container PWA does not update | Preserve no-cache headers for `/sw.js`, `/manifest.webmanifest`, and HTML. |
