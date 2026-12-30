@@ -1,11 +1,12 @@
 import { readFile } from 'node:fs/promises';
 
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { decode } from 'fast-png';
 
 import { createEffect } from '../src/effects/defaults';
 import { createDefaultDocument, createStampElement } from '../src/model/defaults';
 import { encodeShareFragment } from '../src/share/url';
+import type { WordWarpDocument } from '../src/model/types';
 
 const testGlobals = globalThis as unknown as { __APP_VERSION__?: string };
 testGlobals.__APP_VERSION__ ??= '0.0.0-test';
@@ -54,4 +55,53 @@ test('effects from just outside the canvas bleed onto it', async ({ page }, test
     }
   }
   expect(darkInBleed).toBeGreaterThan(150);
+});
+
+async function exportDocument(page: Page, document: WordWarpDocument, scale: number) {
+  await page.goto('about:blank');
+  await page.goto(`/#${encodeURI(encodeShareFragment(document))}`);
+  await expect(page.getByRole('button', { name: /Export PNG/ })).toBeVisible();
+  await page.waitForTimeout(400);
+  await page.getByLabel('Export resolution').selectOption(String(scale));
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: /Export PNG/ }).click();
+  const download = await downloadPromise;
+  const path = await download.path();
+  if (!path) throw new Error('Playwright did not provide the downloaded PNG path');
+  return decode(await readFile(path));
+}
+
+function rotatedBevelDocument(centerX: number, canvasWidth: number): WordWarpDocument {
+  const document = createDefaultDocument({ now: '2020-01-01T00:00:00.000Z', documentId: 'edge-inner-bevel' });
+  document.canvas = {
+    width: canvasWidth,
+    height: 200,
+    background: { kind: 'solid', color: [1, 1, 1, 1] },
+    autoFit: false,
+    exportPadding: 0,
+  };
+  const bar = createStampElement('rectangle', [centerX, 100]);
+  bar.width = 200;
+  bar.height = 80;
+  bar.transform.rotation = 25;
+  const fill = createEffect('fill');
+  fill.paint = { kind: 'solid', color: [0.5, 0.5, 0.5, 1] };
+  const bevel = createEffect('bevel');
+  bevel.size = 20;
+  bevel.depth = 180;
+  bar.effects = [fill, bevel];
+  document.elements = [bar];
+  return document;
+}
+
+test('an inner bevel reads enough source beyond a clipped canvas edge', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  const cut = await exportDocument(page, rotatedBevelDocument(-20, 400), 1);
+  expect({ width: cut.width, height: cut.height }).toEqual({ width: 400, height: 200 });
+
+  // The bar's bottom edge crosses the canvas border near x=0: the bevel band that belongs
+  // inside the canvas (lit edge at x=1,y=132) needs the source coverage outside the border.
+  const lit = (cut.data[(132 * cut.width + 1) * 4] + cut.data[(132 * cut.width + 1) * 4 + 1]
+    + cut.data[(132 * cut.width + 1) * 4 + 2]) / 3;
+  expect(lit).toBeGreaterThan(160);
 });
