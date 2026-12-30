@@ -14,12 +14,16 @@ export function getExportBounds(document: WordWarpDocument, context: TextContext
     let bounds = measureElement(context, element);
     if (!bounds) continue;
     if (hasExtendToEdgeShadow(element.effects)) {
-      // The preview clips a to-edge shadow to the artboard, so its visible extent is exactly the
-      // canvas. `effectStackReach` accounts for it with the canvas diagonal added on every side,
-      // which would export a huge transparent margin and exceed the tiler's overlap limit at 2x.
-      // Add the canvas without export padding so the shadow reaches the picture edge, and keep
-      // other elements' padded reach in a separate union so they can still extend past it.
-      edgeCanvas = unionBounds(edgeCanvas, fullCanvas);
+      // The preview clips a to-edge shadow to the artboard, so its visible extent is the canvas.
+      // `effectStackReach` accounts for it with the canvas diagonal added on every side, which
+      // would export a huge transparent margin and exceed the tiler's overlap limit at 2x.
+      // Join the canvas without export padding so the shadow reaches the picture edge, plus the
+      // element's own box and its other effects' reach so artwork sticking out of the canvas is
+      // still kept whole. Other elements keep their padded reach in the separate union below.
+      const otherEffects = element.effects.filter((effect) => !isExtendToEdgeShadow(effect));
+      const reach = effectStackReach(bounds, otherEffects, document.canvas);
+      const extent = expandBounds(bounds, reach);
+      edgeCanvas = unionBounds(edgeCanvas, unionBounds(fullCanvas, extent));
       continue;
     }
     const reach = effectStackReach(bounds, element.effects, document.canvas);
@@ -33,12 +37,14 @@ export function getExportBounds(document: WordWarpDocument, context: TextContext
   return roundOutBounds(combined);
 }
 
-function hasExtendToEdgeShadow(effects: Effect[]): boolean {
-  return effects.some((effect) => (
-    effectContributesPixels(effect)
+function isExtendToEdgeShadow(effect: Effect): boolean {
+  return effectContributesPixels(effect)
     && effect.kind === 'longShadow'
-    && effect.length === 'toEdge'
-  ));
+    && effect.length === 'toEdge';
+}
+
+function hasExtendToEdgeShadow(effects: Effect[]): boolean {
+  return effects.some(isExtendToEdgeShadow);
 }
 
 export function validateExportSize(bounds: Bounds, scale: number): { width: number; height: number } {
