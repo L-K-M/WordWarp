@@ -1345,13 +1345,22 @@ export function App() {
           <div id="inspector-canvas" role="tabpanel" aria-labelledby="inspector-tab-canvas" hidden={inspectorTab !== 'canvas'}>
           <section className="inspector-section">
             <h2>Document & canvas</h2>
-            <InspectorSectionControls section={{ ...canvasInspector, children: canvasInspector.children?.filter((section) => section.label !== 'Background') }} {...inspectorControls} />
+            <InspectorFields fields={canvasInspector.fields} {...inspectorControls} />
             {canCopyImages() && (
               <div className="canvas-copy-row">
                 <ExportCopyButton document={document} scale={exportScale} disabled={isExporting} onToast={pushToast} />
                 <span className="inspector-hint">Copy the PNG at this resolution.</span>
               </div>
             )}
+            {canvasInspector.children
+              ?.filter((section) => section.label !== 'Background')
+              .map((child) => (
+                <details className="metadata-section" key={child.id}>
+                  <summary>{child.label}</summary>
+                  {child.description && <p className="foundation-note">{child.description}</p>}
+                  <InspectorSectionControls section={child} {...inspectorControls} />
+                </details>
+              ))}
           </section>
           <section className="inspector-section background-section">
             <h2>Background <span>{backgroundLabel(document.canvas.background)}</span></h2>
