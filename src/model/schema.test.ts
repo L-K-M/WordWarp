@@ -33,6 +33,31 @@ describe('document schema', () => {
     }
   });
 
+  it('accepts an optional texture seed and documents without one', () => {
+    const fixture = createFixture();
+    const element = fixture.elements[0]!;
+    element.effects.push({
+      id: 'texture',
+      kind: 'textureOverlay',
+      slot: 'body',
+      enabled: true,
+      opacity: 1,
+      blendMode: 'overlay',
+      source: { type: 'procedural', pattern: 'grain' },
+      scale: 1,
+      rotation: 0,
+      clipToShape: true,
+    });
+    expect(documentSchema.safeParse(fixture).success).toBe(true);
+
+    const seeded = structuredClone(fixture);
+    const effect = seeded.elements[0]!.effects.at(-1)!;
+    if (effect.kind === 'textureOverlay') effect.seed = 123456;
+    expect(documentSchema.safeParse(seeded).success).toBe(true);
+    if (effect.kind === 'textureOverlay') effect.seed = 1.5;
+    expect(documentSchema.safeParse(seeded).success).toBe(false);
+  });
+
   it('rejects documents newer than this application', () => {
     const fixture = { ...createFixture(), version: 99 };
 

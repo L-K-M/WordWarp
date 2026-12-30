@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import { createDefaultDocument } from '../model/defaults';
 import { documentSchema } from '../model/schema';
-import type { Gradient } from '../model/types';
+import type { Gradient, TextElement } from '../model/types';
 import { applyPresetToElement, BUILT_IN_PRESETS } from './library';
+import { encodeShareFragment } from '../share/url';
 import { OFFICE_RAMPS, officeRampColors } from './office-ramps';
 import { PRESET_CATEGORY_TABS } from './types';
 
@@ -39,6 +40,26 @@ describe('preset library', () => {
     // with no tab selected -- which the per-category check above cannot see, since 'all' is not a
     // category any preset carries.
     expect(PRESET_CATEGORY_TABS[0]?.id).toBe('all');
+  });
+
+  it('gives preset texture effects stable seeds and keeps share links short', () => {
+    for (const preset of BUILT_IN_PRESETS) {
+      const first = createDefaultDocument({ now: '2020-01-01T00:00:00.000Z' });
+      const second = createDefaultDocument({ now: '2020-01-01T00:00:00.000Z' });
+      applyPresetToElement(first.elements[0] as TextElement, preset);
+      applyPresetToElement(second.elements[0] as TextElement, preset);
+      const seeds = (document: ReturnType<typeof createDefaultDocument>) => document.elements[0]!.effects
+        .filter((effect) => effect.kind === 'textureOverlay')
+        .map((effect) => effect.seed);
+      const firstSeeds = seeds(first);
+      expect(firstSeeds, preset.id).toEqual(seeds(second));
+      for (const seed of firstSeeds) {
+        expect(Number.isInteger(seed), preset.id).toBe(true);
+        expect(seed, preset.id).toBeGreaterThan(0);
+        expect(seed, preset.id).toBeLessThanOrEqual(1_000_000);
+      }
+      expect(encodeShareFragment(first).length, preset.id).toBeLessThan(4000);
+    }
   });
 
   it('builds Cross-Polar Crystal from interference colour and mineral cells', () => {

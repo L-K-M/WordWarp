@@ -425,7 +425,11 @@ function renderTexture(
 ): CanvasSurface {
   const pixels = new Uint8ClampedArray(width * height * 4);
   const pattern = effect.source.type === 'procedural' ? effect.source.pattern : 'noise';
-  const seed = hashString(effect.id);
+  // Documents without an explicit seed keep the historic id-derived pattern; presets and new
+  // documents can pin a seed so applying the same look twice gives the same texture.
+  const seed = typeof effect.seed === 'number' && Number.isFinite(effect.seed)
+    ? effect.seed
+    : hashString(effect.id);
   // Every other procedural pattern is a function of the pixel grid alone. Topography is the first
   // that is a function of the *shape*, so it needs the distance field the bevel and stroke already
   // build -- read lazily so the other patterns never pay for it.
