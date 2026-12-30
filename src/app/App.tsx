@@ -1105,7 +1105,8 @@ export function App() {
                     title={favourite ? 'Remove from favourites' : 'Add to favourites'}
                     onClick={() => toggleFavourite(preset.id)}
                   >
-                    <span aria-hidden="true">{favourite ? '♥' : '♡'}</span>
+                    <span className="favourite-heart" aria-hidden="true">{favourite ? '♥' : '♡'}</span>
+                    <span>Favourite</span>
                   </button>
                 </div>
               );

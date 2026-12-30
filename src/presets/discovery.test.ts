@@ -39,8 +39,14 @@ describe('style rack discovery', () => {
     expect(filterPresetLibrary(BUILT_IN_PRESETS, 'all', 'gold logo').some((preset) => preset.id === 'gold-bar')).toBe(true);
   });
 
+  it('treats prototype property names as ordinary search words', () => {
+    expect(filterPresetLibrary(BUILT_IN_PRESETS, 'all', 'constructor')).toEqual([]);
+    expect(filterPresetLibrary(BUILT_IN_PRESETS, 'all', '__proto__')).toEqual([]);
+    expect(filterPresetLibrary(BUILT_IN_PRESETS, 'all', 'toString')).toEqual([]);
+  });
+
   it('finds sensible looks for occasion words that are not preset names', () => {
-    for (const id of Object.values(SEARCH_ALIASES).flat()) expect(knownIds.has(id), id).toBe(true);
+    for (const id of [...SEARCH_ALIASES.values()].flat()) expect(knownIds.has(id), id).toBe(true);
     expect(filterPresetLibrary(BUILT_IN_PRESETS, 'all', 'halloween').length).toBeGreaterThanOrEqual(8);
     expect(filterPresetLibrary(BUILT_IN_PRESETS, 'all', 'wedding').some((preset) => preset.id === 'rose-gold')).toBe(true);
     expect(filterPresetLibrary(BUILT_IN_PRESETS, 'all', 'birthday').some((preset) => preset.id === 'bubble-inflate')).toBe(true);

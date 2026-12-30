@@ -33,20 +33,20 @@ export const SURPRISE_PRESET_IDS: readonly string[] = [
  * search aliases rather than renaming or re-tagging presets leaves every existing preset id and
  * tag list untouched while letting "wedding", "halloween" or "logo" find sensible starting points.
  */
-export const SEARCH_ALIASES: Readonly<Record<string, readonly string[]>> = {
-  halloween: ['blood-drip', 'ghost', 'gravestone', 'toxic-slime', 'pumpkin-carve', 'vampire', 'witchcraft', 'zombie'],
-  wedding: ['rose-gold', 'gold-bar', 'trophy-gold', 'airbrush-chrome', 'letterpress', 'stained-glass', 'satin-stitch-sampler', 'chrome-classic'],
-  invitation: ['rose-gold', 'gold-bar', 'trophy-gold', 'airbrush-chrome', 'letterpress', 'stained-glass', 'satin-stitch-sampler', 'chrome-classic', 'frosted-glass'],
-  birthday: ['memphis-party', 'nickelodeon-splat', 'bubble-inflate', 'inflated-balloon', 'glitter-text', 'lisa-frank', 'bubblegum-blow', 'cotton-candy', 'acid-smiley', 'bubble-tag', 'puffy-sticker', 'candy-cane', 'gumdrop'],
-  party: ['memphis-party', 'nickelodeon-splat', 'bubble-inflate', 'inflated-balloon', 'glitter-text', 'lisa-frank', 'bubblegum-blow', 'acid-smiley', 'bubble-tag', 'puffy-sticker', 'disco-fever', 'jazz-cup', 'memphis-confetti'],
-  school: ['wordart-classic', 'trapper-keeper', 'grid-lock', 'lisa-frank', 'floppy-disk', 'mixtape-label', 'puffy-sticker'],
-  christmas: ['candy-cane', 'peppermint', 'glitter-text', 'frosted-ice'],
-  holiday: ['candy-cane', 'peppermint', 'glitter-text', 'frosted-ice', 'starfield'],
-  logo: ['chrome-classic', 'gold-bar', 'trophy-gold', 'airbrush-chrome', 'showroom-chrome', 'deep-extrude', 'isometric-block', 'long-shadow-flat', 'brass-plaque', 'sterling-mirror'],
-  title: ['outrun-sunset', 'vhs-title-card', 'deep-extrude', 'comic-pow', 'long-shadow-flat', 'chrome-magenta'],
-  neon: ['neon-grid', 'laser-beam', 'arcade-cabinet', 'outrun-sunset', 'chrome-sunset', 'vhs-title-card', 'night-market', 'vaporwave-mall'],
-  dark: ['gunmetal', 'carbon-fibre', 'vampire', 'black-hole', 'night-vision', 'terminal', 'magma-fissure'],
-};
+export const SEARCH_ALIASES: ReadonlyMap<string, readonly string[]> = new Map([
+  ['halloween', ['blood-drip', 'ghost', 'gravestone', 'toxic-slime', 'pumpkin-carve', 'vampire', 'witchcraft', 'zombie']],
+  ['wedding', ['rose-gold', 'gold-bar', 'trophy-gold', 'airbrush-chrome', 'letterpress', 'stained-glass', 'satin-stitch-sampler', 'chrome-classic']],
+  ['invitation', ['rose-gold', 'gold-bar', 'trophy-gold', 'airbrush-chrome', 'letterpress', 'stained-glass', 'satin-stitch-sampler', 'chrome-classic', 'frosted-glass']],
+  ['birthday', ['memphis-party', 'nickelodeon-splat', 'bubble-inflate', 'inflated-balloon', 'glitter-text', 'lisa-frank', 'bubblegum-blow', 'cotton-candy', 'acid-smiley', 'bubble-tag', 'puffy-sticker', 'candy-cane', 'gumdrop']],
+  ['party', ['memphis-party', 'nickelodeon-splat', 'bubble-inflate', 'inflated-balloon', 'glitter-text', 'lisa-frank', 'bubblegum-blow', 'acid-smiley', 'bubble-tag', 'puffy-sticker', 'disco-fever', 'jazz-cup', 'memphis-confetti']],
+  ['school', ['wordart-classic', 'trapper-keeper', 'grid-lock', 'lisa-frank', 'floppy-disk', 'mixtape-label', 'puffy-sticker']],
+  ['christmas', ['candy-cane', 'peppermint', 'glitter-text', 'frosted-ice']],
+  ['holiday', ['candy-cane', 'peppermint', 'glitter-text', 'frosted-ice', 'starfield']],
+  ['logo', ['chrome-classic', 'gold-bar', 'trophy-gold', 'airbrush-chrome', 'showroom-chrome', 'deep-extrude', 'isometric-block', 'long-shadow-flat', 'brass-plaque', 'sterling-mirror']],
+  ['title', ['outrun-sunset', 'vhs-title-card', 'deep-extrude', 'comic-pow', 'long-shadow-flat', 'chrome-magenta']],
+  ['neon', ['neon-grid', 'laser-beam', 'arcade-cabinet', 'outrun-sunset', 'chrome-sunset', 'vhs-title-card', 'night-market', 'vaporwave-mall']],
+  ['dark', ['gunmetal', 'carbon-fibre', 'vampire', 'black-hole', 'night-vision', 'terminal', 'magma-fissure']],
+]);
 
 /** Read the stored favourite ids, dropping anything that is not a known built-in preset. */
 export function parseFavouriteIds(raw: string | null, knownIds: ReadonlySet<string>): string[] {
@@ -115,7 +115,7 @@ export function filterPresetLibrary(
     const categoryLabel = PRESET_CATEGORY_TABS.find((tab) => tab.id === preset.category)?.label ?? '';
     const haystack = `${preset.name} ${preset.tags.join(' ')} ${preset.category} ${categoryLabel}`
       .toLocaleLowerCase();
-    return terms.every((term) => haystack.includes(term) || SEARCH_ALIASES[term]?.includes(preset.id) === true);
+    return terms.every((term) => haystack.includes(term) || SEARCH_ALIASES.get(term)?.includes(preset.id) === true);
   });
 }
 
