@@ -7,6 +7,7 @@ interface ShortcutActions {
   duplicate: () => void;
   deselect: () => void;
   focusSearch: () => void;
+  focusCanvas: () => void;
   nudge: (dx: number, dy: number) => void;
 }
 
@@ -57,8 +58,11 @@ export function useKeyboardShortcuts(actions: ShortcutActions, enabled = true): 
 
     if (isInteractive) {
       if (isEditing && event.key === 'Escape' && target instanceof HTMLElement) {
+        // Leave the field but keep the layer selected, putting focus back on the canvas so
+        // keyboard users continue nudging or editing where they left off.
+        event.preventDefault();
         target.blur();
-        actions.deselect();
+        actions.focusCanvas();
       }
       return;
     }

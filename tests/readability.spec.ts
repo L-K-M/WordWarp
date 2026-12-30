@@ -92,11 +92,11 @@ test.describe('readability and control state', () => {
     await expect(page.getByRole('group', { name: 'Canvas tools' })).toBeVisible();
     await expect(page.getByRole('group', { name: 'Layer actions' })).toBeVisible();
     const layer = page.locator('.layer-main').first();
-    await expect(layer).toHaveAttribute('aria-pressed', 'true');
+    await expect(layer).toHaveAttribute('aria-current', 'true');
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press('Escape');
-    await expect(layer).toHaveAttribute('aria-pressed', 'false');
+    await expect(layer).not.toHaveAttribute('aria-current', 'true');
     await layer.click();
-    await expect(layer).toHaveAttribute('aria-pressed', 'true');
+    await expect(layer).toHaveAttribute('aria-current', 'true');
   });
 });

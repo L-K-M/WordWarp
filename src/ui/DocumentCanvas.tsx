@@ -37,6 +37,8 @@ interface DocumentCanvasProps {
   onTransformStart?: (id: string, gesture: GestureKind) => void;
   onTransform?: (id: string, transform: Transform) => void;
   onTransformEnd?: () => void;
+  /** Open the selected text layer for editing from a double-click or Enter on the canvas. */
+  onEditText?: (id: string) => void;
   interactionEnabled?: boolean;
   onRendered?: (width: number, height: number) => void;
   onRendererError?: (message: string) => void;
@@ -71,6 +73,8 @@ const SKEW_HANDLE_SIZE = 11;
 const HANDLE_HIT_SIZE = 24;
 /** Alignment snapping reaches this many CSS pixels from a candidate line. */
 const SNAP_DISTANCE = 8;
+/** Touch pointers need the full 44 CSS px target even though the glyph itself stays small. */
+const COARSE_HANDLE_HIT_SIZE = 44;
 
 export function DocumentCanvas({
   document,
@@ -80,6 +84,7 @@ export function DocumentCanvas({
   onTransformStart,
   onTransform,
   onTransformEnd,
+  onEditText,
   interactionEnabled = true,
   onRendered,
   onRendererError,
@@ -98,6 +103,9 @@ export function DocumentCanvas({
   const rendererRef = useRef<PreviewRenderer | null>(null);
   const [backend, setBackend] = useState<'webgl2' | 'canvas2d'>('canvas2d');
   const [error, setError] = useState<string | null>(null);
+  const [coarsePointer, setCoarsePointer] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches,
+  );
   // The artboard's laid-out width, which the CSS zoom transform does not affect. Multiplying it
   // back in gives the size on screen without reading a rect mid-zoom-transition.
   const [layoutWidth, setLayoutWidth] = useState(0);
@@ -118,6 +126,13 @@ export function DocumentCanvas({
       cancelled = true;
     };
   }, [deferredDocument]);
+
+  useEffect(() => {
+    const media = window.matchMedia('(pointer: coarse)');
+    const sync = () => setCoarsePointer(media.matches);
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -385,7 +400,28 @@ export function DocumentCanvas({
     >
       <canvas
         ref={canvasRef}
-        aria-label={`Transparent ${document.canvas.width} by ${document.canvas.height} composition with ${document.elements.length} elements`}
+        id="design-canvas"
+        tabIndex={0}
+        role="application"
+        aria-roledescription="design canvas"
+        aria-label={canvasLabel(document, selectedElement)}
+        aria-describedby="canvas-keyboard-help"
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' || !selectedElement || selectedElement.type !== 'text') return;
+          event.preventDefault();
+          onEditText?.(selectedElement.id);
+        }}
+        onDoubleClick={(event) => {
+          if (!onEditText) return;
+          const point = canvasPoint(event);
+          const target = [...document.elements].reverse().find((element) => {
+            const frame = frames[element.id];
+            return element.visible && element.type === 'text' && frame !== undefined && hits(frame, point);
+          });
+          if (!target) return;
+          onSelect(target.id);
+          onEditText(target.id);
+        }}
         onPointerDown={(event) => {
           // A gesture in flight owns the canvas. Capture only redirects the pointer that opened
           // it, so a second finger still lands here -- and reselecting would unmount the handle
@@ -444,6 +480,7 @@ export function DocumentCanvas({
                   frame={selectedFrame}
                   unitsPerPixel={unitsPerPixel}
                   boxAngle={boxAngle}
+                  hitSize={coarsePointer ? COARSE_HANDLE_HIT_SIZE : HANDLE_HIT_SIZE}
                   onGrab={(event) => beginDrag(event, selectedElement, handle)}
                 />
               ))}
@@ -451,8 +488,12 @@ export function DocumentCanvas({
         )}
       </svg>
       <span className="renderer-badge">{backend === 'webgl2' ? 'WEBGL2' : '2D FALLBACK'}</span>
-      {error && <span className="render-error">{error}</span>}
+      {error && <span className="render-error" role="alert">{error}</span>}
       {document.elements.length === 0 && <span className="empty-canvas-label">Add a text layer to begin</span>}
+      <span id="canvas-keyboard-help" className="sr-only">
+        Arrow keys move the selected layer by one pixel; Shift plus arrow keys move ten.
+        Enter edits the selected text. Delete removes it. Escape deselects.
+      </span>
     </div>
   );
 }
@@ -462,6 +503,7 @@ interface HandleGlyphProps {
   frame: ElementFrame;
   unitsPerPixel: number;
   boxAngle: number;
+  hitSize: number;
   onGrab: (event: ReactPointerEvent<SVGGElement>) => void;
 }
 
@@ -470,10 +512,10 @@ interface HandleGlyphProps {
  * the pointer. Sizes are converted from CSS pixels here so the widget stays the same size on
  * screen whatever the document's dimensions and the zoom happen to be.
  */
-function HandleGlyph({ handle, frame, unitsPerPixel, boxAngle, onGrab }: HandleGlyphProps) {
+function HandleGlyph({ handle, frame, unitsPerPixel, boxAngle, hitSize, onGrab }: HandleGlyphProps) {
   const position = handlePosition(frame, handle, unitsPerPixel);
   const anchoredAt = framePoint(frame, handle.at);
-  const hit = HANDLE_HIT_SIZE * unitsPerPixel;
+  const hit = hitSize * unitsPerPixel;
   const size = handleSize(handle) * unitsPerPixel;
 
   return (
@@ -550,6 +592,13 @@ function gestureOf(handle: Handle): GestureKind {
  * from claiming the empty corners around it -- and with several elements on the canvas, those
  * corners are exactly where one layer steals clicks meant for another.
  */
+function canvasLabel(document: WordWarpDocument, selectedElement: DocumentElement | undefined): string {
+  const count = document.elements.length;
+  const layers = `${count} ${count === 1 ? 'layer' : 'layers'}`;
+  const selection = selectedElement ? ` Selected: ${selectedElement.name}.` : '';
+  return `Design canvas, ${document.canvas.width} by ${document.canvas.height} pixels, ${layers}.${selection}`;
+}
+
 function hits(frame: ElementFrame, point: Point): boolean {
   const inverse = invertMatrix(frame.matrix);
   if (!inverse) return false;

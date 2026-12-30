@@ -97,6 +97,7 @@ export function App() {
   const [starterTextId, setStarterTextId] = useState<string | null>(
     () => documentStore.getState().document.elements[0]?.id ?? null,
   );
+  const [liveMessage, setLiveMessage] = useState('');
   const animationTimeRef = useRef(0);
   const exportAbortRef = useRef<AbortController | null>(null);
   const autosaveRef = useRef<AutosaveController | null>(null);
@@ -292,6 +293,9 @@ export function App() {
   const selectedElement = document.elements.find((element) => element.id === selectedElementId);
   const selectedText = selectedElement?.type === 'text' ? selectedElement : null;
   const selectedShape = selectedElement?.type === 'shape' ? selectedElement : null;
+  const selectionStatus = selectedElement
+    ? `Selected ${selectedElement.name}, ${selectedElement.type === 'text' ? 'text' : 'stamp'} layer.`
+    : 'No layer selected.';
 
   // Style cards sample the document's own word. Debounced so a typing burst renders one set of
   // card thumbnails rather than one per keystroke; the selected text layer wins, then the first
@@ -364,12 +368,14 @@ export function App() {
       return;
     }
     if (document.elements[selectedIndex]?.locked) return;
+    const removedName = document.elements[selectedIndex]?.name ?? 'Layer';
     updateDocument('Delete element', (draft) => {
       const index = draft.elements.findIndex((element) => element.id === selectedElementId);
       if (index >= 0) draft.elements.splice(index, 1);
     });
     const next = document.elements[selectedIndex + 1] ?? document.elements[selectedIndex - 1];
     selectElement(next?.id ?? null);
+    setLiveMessage(`Deleted ${removedName}`);
   };
 
   const duplicateSelected = () => {
@@ -387,10 +393,13 @@ export function App() {
       draft.elements.splice(index < 0 ? draft.elements.length : index + 1, 0, copy);
     });
     selectElement(copy.id);
+    setLiveMessage(`Duplicated ${source.name}`);
   };
 
   const nudgeSelected = (dx: number, dy: number) => {
     if (!selectedElementId) return;
+    const moving = document.elements.find((candidate) => candidate.id === selectedElementId);
+    if (!moving || moving.locked) return;
     updateDocument('Nudge element', (draft) => {
       const element = draft.elements.find((candidate) => candidate.id === selectedElementId);
       if (element && !element.locked) {
@@ -398,6 +407,9 @@ export function App() {
         element.transform.y += dy;
       }
     }, `nudge:${selectedElementId}`);
+    setLiveMessage(
+      `${moving.name} moved to ${Math.round(moving.transform.x + dx)}, ${Math.round(moving.transform.y + dy)}`,
+    );
   };
 
   const focusPresetSearch = () => {
@@ -423,15 +435,56 @@ export function App() {
     });
   };
 
+  const focusCanvas = () => window.document.getElementById('design-canvas')?.focus();
+  const handleUndo = () => {
+    undo();
+    setLiveMessage('Undid last change');
+  };
+  const handleRedo = () => {
+    redo();
+    setLiveMessage('Redid last change');
+  };
+
   useKeyboardShortcuts({
-    undo,
-    redo,
+    undo: handleUndo,
+    redo: handleRedo,
     remove: removeSelected,
     duplicate: duplicateSelected,
     deselect: () => selectElement(null),
     focusSearch: focusPresetSearch,
+    focusCanvas,
     nudge: nudgeSelected,
   }, isHydrated && !isImporting && !isUpdating && !projectsOpen);
+
+  const editTextElement = (id: string) => {
+    const element = document.elements.find((candidate) => candidate.id === id);
+    if (element?.type !== 'text') return;
+    selectElement(id);
+    setInspectorTab('object');
+    if (!rightPanelOpen) toggleRightPanel();
+    requestAnimationFrame(() => {
+      const field = window.document.getElementById('element-content');
+      if (field instanceof HTMLTextAreaElement) {
+        field.focus();
+        field.select();
+      }
+    });
+  };
+
+  const skipToEditor = () => {
+    if (inspectorTab !== 'object') setInspectorTab('object');
+    if (!rightPanelOpen) toggleRightPanel();
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const field = window.document.getElementById('element-content');
+        if (field instanceof HTMLElement) field.focus();
+        else window.document.getElementById('inspector-panel')?.focus();
+      });
+    });
+  };
+
+  const skipToCanvas = () => window.document.getElementById('design-canvas')?.focus();
+  const skipToExport = () => window.document.getElementById('export-button')?.focus();
 
   const addText = () => {
     const element = createDefaultTextElement();
@@ -1030,7 +1083,13 @@ export function App() {
         '--preset-size': `${PRESET_SIZES[presetSizeStep] ?? PRESET_SIZES[2]}px`,
       } as CSSProperties}
     >
+      <nav className="skip-links" aria-label="Skip links">
+        <a href="#element-content" onClick={(event) => { event.preventDefault(); skipToEditor(); }}>Skip to text editor</a>
+        <a href="#design-canvas" onClick={(event) => { event.preventDefault(); skipToCanvas(); }}>Skip to canvas</a>
+        <a href="#export-button" onClick={(event) => { event.preventDefault(); skipToExport(); }}>Skip to export</a>
+      </nav>
       <header className="topbar">
+        <h1 className="sr-only">WordWarp editor</h1>
         <button
           className="brand"
           type="button"
@@ -1043,10 +1102,10 @@ export function App() {
         </button>
 
         <div className="history-actions" role="group" aria-label="History controls">
-          <button className="orb orb-sm orb-grape" type="button" onClick={undo} disabled={pastCount === 0} title="Undo (Ctrl+Z)">
+          <button className="orb orb-sm orb-grape" type="button" onClick={handleUndo} disabled={pastCount === 0} title="Undo (Ctrl+Z)">
             Undo
           </button>
-          <button className="orb orb-sm orb-lime" type="button" onClick={redo} disabled={futureCount === 0} title="Redo (Ctrl+Shift+Z)">
+          <button className="orb orb-sm orb-lime" type="button" onClick={handleRedo} disabled={futureCount === 0} title="Redo (Ctrl+Shift+Z)">
             Redo
           </button>
         </div>
@@ -1098,6 +1157,7 @@ export function App() {
           </select>
           <button
             className="export-button orb orb-lg orb-sun"
+            id="export-button"
             type="button"
             aria-label={isExporting ? undefined : `Export ${exportFormat.toUpperCase()}`}
             onClick={() => void handleExport()}
@@ -1247,6 +1307,7 @@ export function App() {
                   });
                 }}
                 onTransformEnd={isPlaying ? undefined : commitTransaction}
+                onEditText={editTextElement}
               />
             </div>
           </div>
@@ -1276,7 +1337,7 @@ export function App() {
           </div>
         </main>
 
-        <aside id="inspector-panel" className="inspector-panel" aria-label="Inspector">
+        <aside id="inspector-panel" className="inspector-panel" aria-label="Inspector" tabIndex={-1}>
           <div className="panel-heading">
             <span>GOO CONTROLS</span>
             <span className="selection-dot" aria-hidden="true" />
@@ -1303,6 +1364,7 @@ export function App() {
                 <label>
                   <span>Content</span>
                   <textarea
+                    id="element-content"
                     className="jelly-field"
                     value={selectedText.text}
                     onFocus={(event) => {
@@ -1555,21 +1617,21 @@ export function App() {
         </aside>
       </div>
 
-      <footer className="layers-strip">
+      <section className="layers-strip" aria-label="Layers">
         <div className="layers-title">
           <span>FILM</span>
           <strong>{String(document.elements.length).padStart(2, '0')}</strong>
         </div>
-        <div className="layer-list">
+        <ul className="layer-list">
           {[...document.elements].reverse().map((element) => (
-            <div
+            <li
               className={`layer-item ${element.id === selectedElementId ? 'selected' : ''}`}
               key={element.id}
             >
               <button
                 className="layer-main"
                 type="button"
-                aria-pressed={element.id === selectedElementId}
+                aria-current={element.id === selectedElementId ? 'true' : undefined}
                 onClick={() => selectElement(element.id)}
               >
                 <span className="layer-kind">{element.type === 'text' ? 'T' : 'S'}</span>
@@ -1578,7 +1640,7 @@ export function App() {
               <button
                 className={`layer-visibility ${element.visible ? 'visible' : ''}`}
                 type="button"
-                aria-label={`${element.visible ? 'Hide' : 'Show'} ${element.name}`}
+                aria-label={`${element.name} visible`}
                 aria-pressed={element.visible}
                 title={element.visible ? 'Hide layer' : 'Show layer'}
                 onClick={() => {
@@ -1590,9 +1652,9 @@ export function App() {
               >
                 {element.visible ? 'ON' : 'OFF'}
               </button>
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
         <div className="layer-actions" role="group" aria-label="Layer actions">
           <button className="orb orb-xs orb-grape" type="button" onClick={() => moveSelectedLayer(-1)} disabled={!selectedElementId} aria-label="Move layer backward">BACK</button>
           <button className="orb orb-xs orb-grape" type="button" onClick={() => moveSelectedLayer(1)} disabled={!selectedElementId} aria-label="Move layer forward">FWD</button>
@@ -1600,8 +1662,14 @@ export function App() {
           <button className="orb orb-xs orb-lime" type="button" onClick={addText} aria-label="Add text layer">+</button>
           <button className="orb orb-xs orb-cherry" type="button" onClick={removeSelected} disabled={!selectedElementId} aria-label="Delete selected layer">DEL</button>
         </div>
-      </footer>
+      </section>
 
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {selectionStatus}
+      </div>
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {liveMessage}
+      </div>
       <div className="toast-region">
         {isExporting && (
           <div className="export-status">
