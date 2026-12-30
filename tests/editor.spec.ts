@@ -410,7 +410,7 @@ test('keeps the canvas warp button screen-sized at 50% and 200% zoom', async ({ 
   const at50 = (await button.boundingBox())!;
   expect(Math.abs(at50.width - at100.width)).toBeLessThan(2);
   expect(Math.abs(at50.height - at100.height)).toBeLessThan(2);
-  await page.getByRole('button', { name: '100%', exact: true }).click();
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
   for (let step = 0; step < 10; step += 1) await page.getByRole('button', { name: 'Zoom in' }).click();
   await expect(page.locator('.zoom-strip output')).toHaveText('200%');
   await page.waitForTimeout(220);
