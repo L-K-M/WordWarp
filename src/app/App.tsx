@@ -1241,7 +1241,11 @@ export function App() {
           </button>
         </div>
 
-        <button className="share-button orb orb-sm orb-aqua" type="button" onClick={() => void handleShare()}>Share</button>
+        {/* The document's own actions share the first narrow row beside the history buttons.
+            Projects and file actions belong in this group too, not in the export cluster. */}
+        <div className="document-actions">
+          <button className="share-button orb orb-sm orb-aqua" type="button" onClick={() => void handleShare()}>Share</button>
+        </div>
 
         <div className="topbar-actions">
           <button

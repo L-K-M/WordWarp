@@ -452,6 +452,7 @@ button:disabled {
 }
 
 .history-actions,
+.document-actions,
 .topbar-actions,
 .tool-group,
 .layer-actions {
@@ -466,6 +467,11 @@ button:disabled {
 
 .topbar-actions {
   justify-content: flex-end;
+}
+
+.document-actions {
+  flex: 0 0 auto;
+  gap: 8px;
 }
 
 .share-button {
@@ -2218,9 +2224,12 @@ button.project-open:disabled {
     gap: 6px;
   }
 
-  .share-button {
+  .document-actions {
     grid-area: share;
     justify-self: end;
+  }
+
+  .share-button {
     min-height: 44px;
     padding: 0 16px;
     font-size: 14px;
@@ -2233,8 +2242,9 @@ button.project-open:disabled {
     overflow: visible;
   }
 
-  /* The export controls stay grouped at the trailing edge, with the panel toggles at the start. */
-  .topbar-actions .export-format {
+  /* The export controls stay grouped at the trailing edge, with the panel toggles at the start.
+     Only the format menu takes the free space: the resolution menu also has .export-format. */
+  .topbar-actions .export-format:not(.export-scale) {
     margin-left: auto;
   }
 
@@ -2330,6 +2340,10 @@ button.project-open:disabled {
     min-height: 44px;
     padding: 0 9px;
     font-size: 13px;
+  }
+
+  .document-actions {
+    gap: 4px;
   }
 
   .share-button {
@@ -2542,6 +2556,10 @@ button.project-open:disabled {
   .history-actions .orb {
     padding: 0 7px;
     font-size: 12px;
+  }
+
+  .document-actions {
+    gap: 3px;
   }
 
   .share-button {
