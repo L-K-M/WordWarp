@@ -10,6 +10,14 @@ macOS WKWebView and Ubuntu WebKitGTK use the object transport at
 `wordwarp://app/native.html`; Android uses its bundled WebViewAssetLoader origin.
 Adding the GTK host does not change the bridge or document schema version.
 
+## Limits
+The document schema sets no bounds on size. Every state event carries the whole document and
+inspector, and each layer is rendered on every edit, so the bridge refuses a document with more
+than 256 layers, 128 effects or 64 animation tracks on a layer, 1,024 nodes in a path, or more
+than 1 MB as JSON. The add commands stop at the same counts. The message names the count. The
+inspector offers the first 128 nodes of a path warp for editing and names the total; the other
+nodes are kept as they are.
+
 ## Commands
 Every command includes type plus the listed properties.
 - setText {text}: selected text, max 5000 UTF-16 characters.

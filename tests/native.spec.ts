@@ -246,6 +246,98 @@ test('manages text and stamp layers with locks, stable identities, ordering, and
   expect((await rendered(page)).text).toBe('Second layer');
 });
 
+test('refuses documents and edits beyond what the editors can hold, and bounds the path nodes it offers', async ({ page }) => {
+  await launch(page, 'android');
+  const initial = (await currentState(page)).document;
+  const layer = initial.elements[0] as TextElement;
+  const withLayers = (count: number) => ({
+    ...structuredClone(initial),
+    elements: Array.from({ length: count }, (_, index) => ({ ...structuredClone(layer), id: `layer-${index}`, visible: false })),
+  });
+  const withEffects = (count: number) => ({
+    ...structuredClone(initial),
+    elements: [{ ...structuredClone(layer), effects: Array.from({ length: count }, (_, index) => ({ ...structuredClone(layer.effects[0]), id: `effect-${index}`, enabled: false })) }],
+  });
+  const withTracks = (count: number) => ({
+    ...structuredClone(initial),
+    elements: [{ ...structuredClone(layer), animations: Array.from({ length: count }, (_, index) => ({ id: `track-${index}`, kind: 'pulse', enabled: false, duration: 1, params: { amount: 0.2 }, seed: 1 })) }],
+  });
+
+  // A document over a limit is refused with its size, and the open one stays as it was. The
+  // last one is refused by the bound on the whole document, which covers long names and ids.
+  const messages: string[] = [];
+  for (const [name, document] of [
+    ['layers', withLayers(257)],
+    ['effects', withEffects(129)],
+    ['tracks', withTracks(65)],
+    ['name', { ...structuredClone(initial), name: 'n'.repeat(1_100_000) }],
+  ] as const) {
+    const errorsBefore = (await events(page, 'error')).length;
+    await dispatch(page, { type: 'restore', id: `too-many-${name}`, document });
+    await expect.poll(async () => (await events(page, 'error')).length).toBe(errorsBefore + 1);
+    messages.push((await events(page, 'error')).at(-1)?.message ?? '');
+    expect((await currentState(page)).document).toEqual(initial);
+  }
+  expect(messages).toEqual([
+    'The document has 257 layers. This app supports up to 256 layers in a document.',
+    'The document has 129 effects on one layer. This app supports up to 128 effects on a layer.',
+    'The document has 65 animation tracks on one layer. This app supports up to 64 animation tracks on a layer.',
+    'This document takes 1.1 MB. This app supports documents up to 1 MB.',
+  ]);
+
+  // A document at the limits opens, and one more of each is refused as well.
+  for (const [name, document, command, message] of [
+    ['layers', withLayers(256), { type: 'addText' }, 'The document would have 257 layers. This app supports up to 256 layers in a document.'],
+    ['effects', withEffects(128), { type: 'effect', action: 'add', kind: 'stroke' }, 'The document would have 129 effects on one layer. This app supports up to 128 effects on a layer.'],
+    ['tracks', withTracks(64), { type: 'animation', action: 'add', kind: 'pulse' }, 'The document would have 65 animation tracks on one layer. This app supports up to 64 animation tracks on a layer.'],
+  ] as const) {
+    await dispatch(page, { type: 'restore', id: `at-limit-${name}`, document });
+    await expect.poll(async () => (await events(page, 'restored')).some((event) => event.id === `at-limit-${name}`)).toBe(true);
+    await rendered(page);
+    const before = await currentState(page);
+    const errorsBefore = (await events(page, 'error')).length;
+    await dispatch(page, command);
+    await expect.poll(async () => (await events(page, 'error')).length).toBe(errorsBefore + 1);
+    expect((await events(page, 'error')).at(-1)?.message).toBe(message);
+    expect((await currentState(page)).document).toEqual(before.document);
+  }
+
+  // A path with more nodes than the editors support is refused like the rest.
+  const nodes = (count: number) => ({
+    commands: [
+      { type: 'M', point: [0, 0.5] },
+      ...Array.from({ length: count - 1 }, (_, index) => ({ type: 'L', point: [Math.min(1, index / count), 0.5] })),
+    ],
+  });
+  const withPath = (count: number) => ({
+    ...structuredClone(initial),
+    elements: [{ ...structuredClone(layer), warp: { ...layer.warp, kind: 'path', path: nodes(count) } }],
+  });
+  const refusedBefore = (await events(page, 'error')).length;
+  await dispatch(page, { type: 'restore', id: 'endless-path', document: withPath(20001) });
+  await expect.poll(async () => (await events(page, 'error')).length).toBe(refusedBefore + 1);
+  expect((await events(page, 'error')).at(-1)?.message).toBe(
+    'The document has 20001 nodes in one path. This app supports up to 1024 nodes in a path.',
+  );
+
+  // A long path warp keeps all of its nodes; the inspector offers the first ones for editing.
+  await dispatch(page, { type: 'restore', id: 'long-path', document: withPath(1024) });
+  await expect.poll(async () => (await events(page, 'restored')).some((event) => event.id === 'long-path')).toBe(true);
+  await rendered(page);
+  const state = await currentState(page);
+  expect((state.document.elements[0] as TextElement).warp.path?.commands).toHaveLength(1024);
+  // Every state event carries the whole document and inspector, so their size is what each edit
+  // costs the host.
+  expect(JSON.stringify(state).length).toBeLessThan(300_000);
+  const labels: string[] = [];
+  const visit = (sections: InspectorSection[]) => { for (const section of sections) { labels.push(section.label); visit(section.children ?? []); } };
+  visit(state.inspector);
+  expect(labels).toContain('Path nodes (first 128 of 1024)');
+  await dispatch(page, { type: 'setText', text: 'Still quick' });
+  expect((await currentState(page)).text).toBe('Still quick');
+  expect((await exportPng(page, 'after-limits')).width).toBeGreaterThan(0);
+});
+
 test('edits native inspector fields, gradient stops and effect order through the safe field catalog', async ({ page }) => {
   await launch(page);
   await setField(page, ['elements', 0, 'layout', 'size'], 96);

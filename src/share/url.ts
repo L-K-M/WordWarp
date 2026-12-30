@@ -6,7 +6,8 @@ import type { WordWarpDocument } from '../model/types';
 
 const PREFIX = 'ww=1.';
 const MAX_URL_LENGTH = 8000;
-const MAX_DOCUMENT_BYTES = 1_000_000;
+/** The most a serialized document may take, here and in the native editors' file import. */
+export const MAX_DOCUMENT_BYTES = 1_000_000;
 
 export function encodeShareFragment(document: WordWarpDocument): string {
   if (Object.keys(document.assets).length > 0) throw new Error('Documents with embedded assets must be shared as files');

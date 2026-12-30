@@ -30,10 +30,12 @@ body space. Both desktop apps use native document menus, shortcuts, colors and f
 Android uses focused editing panels and native bottom navigation on phones and a side
 inspector on tablets. The web editor shares the semantic inspector definitions and
 compact stack organization, while retaining its full font catalog and gradient editor.
-Text layers support up to 5000 UTF-16 units. Export uses the web editor's bounds and
-memory checks and reports unsupported sizes rather than clipping. Animation exports
-report when the frame budget lowers the requested rate. Files require bundled fonts;
-future image/group layers, external asset textures, and per-character animation
+Text layers support up to 5000 UTF-16 units. Documents are limited to 256 layers, 128 effects
+and 64 animation tracks on a layer, 1,024 nodes in a path and 1 MB in total, and are refused
+beyond that with the count; the inspector edits the first 128 nodes of a path. Export uses the
+web editor's bounds and memory checks and reports unsupported sizes rather than clipping.
+Animation exports report when the frame budget lowers the requested rate. Files require
+bundled fonts; future image/group layers, external asset textures, and per-character animation
 staggering remain unsupported by the current engine.
 
 ## Toolchain

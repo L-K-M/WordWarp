@@ -4,10 +4,10 @@ import { describe, expect, it } from 'vitest';
 import { createEffect, EFFECT_KINDS } from '../effects/defaults';
 import { createDefaultDocument, createDefaultTextElement, createStampElement } from '../model/defaults';
 import { parseDocument } from '../model/schema';
-import type { Effect, TextElement, WordWarpDocument } from '../model/types';
+import type { Effect, PathData, TextElement, WordWarpDocument } from '../model/types';
 import {
   applyInspectorAction, applyInspectorValue, buildInspector, createNativeAnimation,
-  flattenInspectorFields, NATIVE_ANIMATION_KINDS, resolveInspectorField,
+  flattenInspectorFields, MAX_EDITABLE_PATH_NODES, NATIVE_ANIMATION_KINDS, resolveInspectorField,
   type InspectorAction, type InspectorField, type InspectorSection,
 } from './inspector';
 
@@ -198,6 +198,38 @@ describe('native inspector', () => {
     actions = allActions(buildInspector(document, 'text'));
     applyInspectorAction(document, 'text', actions.find((action) => action.kind === 'removePathNode' && action.index === 2)!.id);
     expect((document.elements[0] as TextElement).warp.path?.commands).toHaveLength(2);
+    expect(parseDocument(document)).toBeTruthy();
+  });
+
+  it('offers a bounded number of path nodes to edit and says so, leaving the rest of the path alone', () => {
+    const document = fixture();
+    change(document, 'Warp type', 'path');
+    const path = (document.elements[0] as TextElement).warp.path!;
+    path.commands = [
+      { type: 'M', point: [0, 0.5] },
+      ...Array.from({ length: 5000 }, (_, index): PathData['commands'][number] => ({ type: 'L', point: [Math.min(1, index / 5000), 0.5] })),
+    ];
+    const sections = buildInspector(document, 'text');
+    // A node with a line-to command has three fields: its type and the two coordinates of its end.
+    const nodeFields = flattenInspectorFields(sections).filter((item) => item.path[4] === 'commands');
+    expect(nodeFields).toHaveLength(MAX_EDITABLE_PATH_NODES * 3);
+    // Every state event carries the whole inspector, so its size is what the hosts pay per edit.
+    expect(JSON.stringify(sections).length).toBeLessThan(250_000);
+    const descend = (list: InspectorSection[]): InspectorSection[] =>
+      list.flatMap((section) => [section, ...descend(section.children ?? [])]);
+    const nodesSection = descend(sections).find((section) => section.label.startsWith('Path nodes'));
+    expect(nodesSection?.label).toBe(`Path nodes (first ${MAX_EDITABLE_PATH_NODES} of 5001)`);
+    // A node added now could not be edited, so the action is not offered.
+    expect(nodesSection?.actions).toBeUndefined();
+
+    // The nodes beyond the bound are still there, and editing an offered one leaves them untouched.
+    const last = nodeFields.filter((item) => item.path[5] === MAX_EDITABLE_PATH_NODES - 1);
+    applyInspectorValue(document, 'text', last.find((item) => item.label === 'End Y')!.id, 0.75);
+    expect(path.commands).toHaveLength(5001);
+    // The first command is the move-to, so line-to number n sits at index n + 1 and has x = n / 5000.
+    const lastOffered = MAX_EDITABLE_PATH_NODES - 1;
+    expect(path.commands[lastOffered]).toEqual({ type: 'L', point: [(lastOffered - 1) / 5000, 0.75] });
+    expect(path.commands[lastOffered + 1]).toEqual({ type: 'L', point: [lastOffered / 5000, 0.5] });
     expect(parseDocument(document)).toBeTruthy();
   });
 

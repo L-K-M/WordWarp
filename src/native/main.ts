@@ -7,6 +7,7 @@ import { exportAnimation } from '../export/animation';
 import { getExportBounds, validateExportSize } from '../export/bounds';
 import { exportErrorMessage } from '../export/errors';
 import { renderPngOnSurface } from '../export/render-png';
+import { MAX_DOCUMENT_BYTES } from '../share/url';
 import { createId } from '../lib/id';
 import {
   createDefaultDocument,
@@ -215,6 +216,42 @@ function reorder<T>(list: T[], index: number, target: number): void {
   const [item] = list.splice(index, 1);
   list.splice(Math.max(0, Math.min(list.length, target)), 0, item!);
 }
+/**
+ * What the native editors can hold. Every state event carries the whole document, and each layer
+ * is rendered on every edit, so a document with thousands of layers freezes the editor and is
+ * then restored from the snapshot on every start. The document schema sets no such bounds.
+ */
+const LIMITS = { layers: 256, effects: 128, animations: 64, pathNodes: 1024 } as const;
+
+/**
+ * Throws when `count` passes `max`. `state` reads "has" for a document that is being opened and
+ * "would have" for one that a command would add to.
+ */
+function refuseSize(
+  count: number,
+  max: number,
+  what: string,
+  scope: string,
+  state: 'has' | 'would have' = 'has',
+): void {
+  if (count > max)
+    throw new Error(
+      `The document ${state} ${count} ${what}. This app supports up to ${max} ${scope}.`,
+    );
+}
+
+/** Throws when a document, or one of its layers, holds more than the editors support. */
+function checkSize(elements: readonly Element[]): void {
+  refuseSize(elements.length, LIMITS.layers, 'layers', 'layers in a document');
+  for (const element of elements) {
+    refuseSize(element.effects.length, LIMITS.effects, 'effects on one layer', 'effects on a layer');
+    refuseSize(element.animations.length, LIMITS.animations, 'animation tracks on one layer', 'animation tracks on a layer');
+    // The path of a path warp, or the outline of a stamp.
+    const path = element.type === 'text' ? element.warp.path : element.type === 'shape' ? element.path : null;
+    refuseSize(path?.commands.length ?? 0, LIMITS.pathNodes, 'nodes in one path', 'nodes in a path');
+  }
+}
+
 function validateNativeDocument(input: unknown): WordWarpDocument {
   let doc: WordWarpDocument;
   try {
@@ -245,6 +282,13 @@ function validateNativeDocument(input: unknown): WordWarpDocument {
   if (Object.keys(doc.assets).length)
     throw new Error(
       'Embedded asset documents are not supported by the current renderer.',
+    );
+  checkSize(doc.elements);
+  // A long name or id passes every check above, so bound the whole document as well.
+  const bytes = new TextEncoder().encode(JSON.stringify(doc)).byteLength;
+  if (bytes > MAX_DOCUMENT_BYTES)
+    throw new Error(
+      `This document takes ${Math.round(bytes / 100_000) / 10} MB. This app supports documents up to 1 MB.`,
     );
   documentAnimationDuration(doc);
   return doc;
@@ -390,6 +434,13 @@ function dispatch(value: unknown): void {
           !STAMP_IDS.includes(command.stampId as (typeof STAMP_IDS)[number])
         )
           throw new Error('That stamp is unavailable.');
+        refuseSize(
+          doc.elements.length + 1,
+          LIMITS.layers,
+          'layers',
+          'layers in a document',
+          'would have',
+        );
         const e =
           command.type === 'addText'
             ? createDefaultTextElement()
@@ -503,6 +554,13 @@ function dispatch(value: unknown): void {
               )
             )
               throw new Error('That effect is unavailable.');
+            refuseSize(
+              e.effects.length + 1,
+              LIMITS.effects,
+              'effects on one layer',
+              'effects on a layer',
+              'would have',
+            );
             e.effects.push(
               structuredClone(
                 createEffect(command.kind as (typeof EFFECT_KINDS)[number]),
@@ -528,6 +586,13 @@ function dispatch(value: unknown): void {
               !animationKinds.includes(command.kind as AnimationTrack['kind'])
             )
               throw new Error('That animation is unavailable.');
+            refuseSize(
+              e.animations.length + 1,
+              LIMITS.animations,
+              'animation tracks on one layer',
+              'animation tracks on a layer',
+              'would have',
+            );
             e.animations.push(
               createNativeAnimation(command.kind as AnimationTrack['kind']),
             );
