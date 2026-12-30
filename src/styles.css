@@ -2210,26 +2210,30 @@ button:disabled {
   background-size: 10px 10px;
 }
 
-.canvas-copy-row {
+.canvas-crop-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
-  margin-top: 12px;
 }
 
-.canvas-copy-row .inspector-hint {
-  margin: 0;
+.canvas-crop-row .metadata-checkbox {
+  flex: 1;
+  min-width: 0;
 }
 
-@media (min-width: 1051px) {
-  .canvas-copy-row {
-    display: none;
-  }
+.canvas-crop-copy {
+  display: none;
+  flex: 0 0 auto;
 }
 
 @media (max-width: 1050px) {
   .topbar-actions .export-copy-button {
     display: none;
+  }
+
+  .canvas-crop-copy {
+    display: inline-flex;
   }
 }
 

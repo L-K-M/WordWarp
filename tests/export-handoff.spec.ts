@@ -126,7 +126,8 @@ test('renders no Copy button when the browser cannot copy images', async ({ page
   await page.getByRole('button', { name: 'WordWarp Your Gooey Type Lab' }).waitFor();
   await expect(page.getByRole('button', { name: 'Copy PNG' })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Canvas', exact: true }).click();
-  await expect(page.getByText('Copy the PNG at this resolution.')).toHaveCount(0);
+  await expect(page.getByRole('checkbox', { name: 'Crop export to artwork' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy PNG' })).toHaveCount(0);
 });
 
 test('offers Copy in the Canvas tab when the header hides it on narrow screens', async ({ page }, testInfo) => {

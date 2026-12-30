@@ -270,6 +270,10 @@ export function App() {
   const effectInspector = inspectorSections.find((section) => section.category === 'effects');
   const motionInspector = inspectorSections.find((section) => section.category === 'animation');
   const canvasInspector = inspectorSections.find((section) => section.category === 'document')!;
+  const cropFieldIndex = canvasInspector.fields.findIndex((field) => field.label === 'Crop export to artwork');
+  const cropField = cropFieldIndex >= 0 ? canvasInspector.fields[cropFieldIndex] : undefined;
+  const canvasFieldsBefore = cropFieldIndex >= 0 ? canvasInspector.fields.slice(0, cropFieldIndex) : canvasInspector.fields;
+  const canvasFieldsAfter = cropFieldIndex >= 0 ? canvasInspector.fields.slice(cropFieldIndex + 1) : [];
 
   const changeInspectorField = (id: string, value: InspectorValue) => {
     try {
@@ -1345,13 +1349,25 @@ export function App() {
           <div id="inspector-canvas" role="tabpanel" aria-labelledby="inspector-tab-canvas" hidden={inspectorTab !== 'canvas'}>
           <section className="inspector-section">
             <h2>Document & canvas</h2>
-            <InspectorFields fields={canvasInspector.fields} {...inspectorControls} />
-            {canCopyImages() && (
-              <div className="canvas-copy-row">
-                <ExportCopyButton document={document} scale={exportScale} disabled={isExporting} onToast={pushToast} />
-                <span className="inspector-hint">Copy the PNG at this resolution.</span>
+            <InspectorFields fields={canvasFieldsBefore} {...inspectorControls} />
+            {cropField && (
+              <div className="canvas-crop-row">
+                <label className="metadata-field metadata-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(cropField.value)}
+                    onChange={(event) => inspectorControls.onChange(cropField.id, event.target.checked)}
+                  />
+                  <span>{cropField.label}</span>
+                </label>
+                {canCopyImages() && (
+                  <span className="canvas-crop-copy">
+                    <ExportCopyButton document={document} scale={exportScale} disabled={isExporting} onToast={pushToast} />
+                  </span>
+                )}
               </div>
             )}
+            {canvasFieldsAfter.length > 0 && <InspectorFields fields={canvasFieldsAfter} {...inspectorControls} />}
             {canvasInspector.children
               ?.filter((section) => section.label !== 'Background')
               .map((child) => (
