@@ -1,5 +1,6 @@
 import { createCanvasSurface, get2dContext, type CanvasSurface } from '../surface';
 import { createPaintStyle } from '../fallback2d/paint';
+import { textureSeed } from '../../effects/texture-seed';
 import { alphaChannel, blurAlpha, offsetAlpha, signedDistanceField } from './fields';
 import type { Bounds } from '../../geometry/bounds';
 import type {
@@ -394,9 +395,7 @@ function renderTexture(
   const pattern = effect.source.type === 'procedural' ? effect.source.pattern : 'noise';
   // Documents without an explicit seed keep the historic id-derived pattern; presets and new
   // documents can pin a seed so applying the same look twice gives the same texture.
-  const seed = typeof effect.seed === 'number' && Number.isFinite(effect.seed)
-    ? effect.seed
-    : hashString(effect.id);
+  const seed = textureSeed(effect);
   // Every other procedural pattern is a function of the pixel grid alone. Topography is the first
   // that is a function of the *shape*, so it needs the distance field the bevel and stroke already
   // build -- read lazily so the other patterns never pay for it.
@@ -1316,14 +1315,6 @@ function crystalCellHash(x: number, y: number, seed: number): number {
   return (value ^ (value >>> 16)) >>> 0;
 }
 
-function hashString(value: string): number {
-  let hash = 2166136261;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
-}
 
 function clampByte(value: number): number {
   return Math.min(255, Math.max(0, Math.round(value)));

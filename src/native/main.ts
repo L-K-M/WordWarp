@@ -7,13 +7,13 @@ import { exportAnimation } from '../export/animation';
 import { getExportBounds, validateExportSize } from '../export/bounds';
 import { exportErrorMessage } from '../export/errors';
 import { renderPngOnSurface } from '../export/render-png';
-import { createId } from '../lib/id';
 import {
   createDefaultDocument,
   createDefaultTextElement,
   createStampElement,
   STAMP_LABELS,
 } from '../model/defaults';
+import { duplicateElement } from '../model/duplicate';
 import { parseDocument } from '../model/schema';
 import { loadDocument } from '../model/migrations';
 import {
@@ -418,16 +418,8 @@ function dispatch(value: unknown): void {
         if (source.locked && !['lock', 'visibility'].includes(command.action))
           throw new Error('Unlock this layer before editing it.');
         const copy =
-          command.action === 'duplicate' ? structuredClone(source) : null;
-        if (copy) {
-          copy.id = createId();
-          copy.name += ' copy';
-          copy.transform.x += 24;
-          copy.transform.y += 24;
-          copy.effects.forEach((e) => (e.id = createId()));
-          copy.animations.forEach((a) => (a.id = createId()));
-          selectedElementId = copy.id;
-        }
+          command.action === 'duplicate' ? duplicateElement(source) : null;
+        if (copy) selectedElementId = copy.id;
         if (command.action === 'delete' && selectedElementId === source.id) {
           const layers = store.getState().document.elements;
           const index = layers.indexOf(source);
