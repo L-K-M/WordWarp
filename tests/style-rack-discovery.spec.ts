@@ -119,9 +119,9 @@ test('keeps the card height, full name width and heart on the category line', as
         tileHeight: node.getBoundingClientRect().height,
         cardHeight: card.height,
         cardWidth: card.width,
+        cardBottom: card.bottom,
         titleClientWidth: titleNode.clientWidth,
         titleScrollWidth: titleNode.scrollWidth,
-        titleTop: titleNode.getBoundingClientRect().top,
         titleBottom: titleNode.getBoundingClientRect().bottom,
         categoryCenter: category.top + category.height / 2,
         heartTop: heart.top,
@@ -136,11 +136,14 @@ test('keeps the card height, full name width and heart on the category line', as
     expect(layout.titleClientWidth, name).toBeCloseTo(layout.cardWidth - 6, 0);
     expect(Math.abs(layout.heartCenter - layout.categoryCenter), name).toBeLessThanOrEqual(2);
     expect(layout.heartTop, name).toBeLessThan(layout.titleBottom);
-    expect(layout.heartBottom, name).toBeGreaterThan(layout.cardHeight);
+    expect(layout.heartBottom, name).toBeGreaterThan(layout.cardBottom);
+    expect(layout.heartBottom - layout.cardBottom, name).toBeLessThanOrEqual(14);
     const minimum = layout.coarse ? 44 : 36;
     expect(layout.heartWidth, name).toBeGreaterThanOrEqual(minimum);
     expect(layout.heartHeight, name).toBeGreaterThanOrEqual(minimum);
-    expect(layout.titleScrollWidth, name).toBeGreaterThanOrEqual(0);
-    expect(layout.titleTop, name).toBeLessThan(layout.titleBottom);
+    if (name === 'Cross-Polar Crystal') {
+      // This name fits at size S on main; the heart must not make it clip.
+      expect(layout.titleScrollWidth, name).toBeLessThanOrEqual(layout.titleClientWidth + 0.5);
+    }
   }
 });
