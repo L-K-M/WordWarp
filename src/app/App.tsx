@@ -602,12 +602,25 @@ export function App() {
   const skipToCanvas = () => window.document.getElementById('design-canvas')?.focus();
   const skipToExport = () => window.document.getElementById('export-button')?.focus();
 
-  const addText = () => {
+  /**
+   * A new text layer centred on whatever canvas size the document has, stepped down and right by
+   * 24 units per existing text layer and wrapped after eight steps so a long session of additions
+   * keeps landing inside the picture instead of walking off a 400px canvas.
+   */
+  const createPlacedTextLayer = () => {
     const element = createDefaultTextElement();
-    element.name = `Text ${document.elements.length + 1}`;
+    const placed = document.elements.reduce((count, candidate) =>
+      count + (candidate.type === 'text' ? 1 : 0), 0);
+    const offset = (placed % 8) * 24;
+    element.name = 'New warp';
     element.text = 'New warp';
-    element.transform.x += document.elements.length * 24;
-    element.transform.y += document.elements.length * 24;
+    element.transform.x = document.canvas.width / 2 + offset;
+    element.transform.y = document.canvas.height / 2 + offset;
+    return element;
+  };
+
+  const addText = () => {
+    const element = createPlacedTextLayer();
     updateDocument('Add text', (draft) => {
       draft.elements.push(element);
     });
@@ -790,11 +803,32 @@ export function App() {
     );
   };
 
-  const applyPreset = (preset: Preset) => {
-    if (!selectedElement) return;
+  /**
+   * Returns whether the style was applied, so callers that pick styles programmatically can tell
+   * a refusal (locked layer, nothing styleable) from a successful restyle.
+   */
+  const applyPreset = (preset: Preset): boolean => {
+    if (selectedElement?.locked) {
+      pushToast('Unlock this layer before styling it', 'info');
+      return false;
+    }
+    // With nothing selected the style still has somewhere useful to go: the topmost visible,
+    // unlocked layer, or a fresh text layer in an empty document. Silently doing nothing left the
+    // 125-card rack looking broken after a click on empty canvas.
+    const fallback = [...document.elements].reverse().find((element) =>
+      (element.type === 'text' || element.type === 'shape') && element.visible && !element.locked);
+    const target = selectedElement ?? fallback ?? null;
+    if (!target && document.elements.some((element) => element.type === 'text' || element.type === 'shape')) {
+      pushToast('Select an unlocked layer to apply this style', 'info');
+      return false;
+    }
+    const created = target === null ? createPlacedTextLayer() : null;
     updateDocument(`Apply ${preset.name}`, (draft) => {
-      const element = draft.elements.find((candidate) => candidate.id === selectedElement.id);
-      if (element?.type !== 'text' && element?.type !== 'shape') return;
+      const element = target === null
+        ? created
+        : draft.elements.find((candidate) => candidate.id === target.id);
+      if (!element || (element.type !== 'text' && element.type !== 'shape')) return;
+      if (target === null) draft.elements.push(element);
       applyPresetToElement(element, preset);
     });
     if (!isPlaying) {
@@ -805,6 +839,9 @@ export function App() {
       toggleLeftPanel();
       presetButtonRef.current?.focus();
     }
+    const elementId = target?.id ?? created?.id;
+    if (elementId && elementId !== selectedElementId) selectElement(elementId);
+    return true;
   };
 
   /**
@@ -1416,7 +1453,18 @@ export function App() {
               </button>
             ))}
           </div>
-          {visiblePresets.length === 0 && <p className="foundation-note">No styles match this search.</p>}
+          {visiblePresets.length === 0 && (
+            <div className="foundation-note preset-empty">
+              <p>No styles match these filters.</p>
+              <button
+                className="orb orb-xs orb-aqua"
+                type="button"
+                onClick={() => { setPresetQuery(''); setPresetCategory('all'); }}
+              >
+                Clear filters
+              </button>
+            </div>
+          )}
         </aside>
 
         {/* Only the three-column desktop layout has a rack edge to drag: below 1051px the rack is
@@ -1476,6 +1524,7 @@ export function App() {
                 onViewportChange={completeViewportChange}
                 onTransformCancel={cancelTransaction}
                 onSelect={selectElement}
+                onAddText={addText}
                 onTransformStart={isPlaying ? undefined : (id, gesture) => {
                   const baseElement = document.elements.find((candidate) => candidate.id === id);
                   const evaluatedElement = previewDocument.elements.find((candidate) => candidate.id === id);
@@ -1737,8 +1786,12 @@ export function App() {
             </>
           ) : (
             <div className="no-selection">
-              <span>NO GOO SELECTED</span>
-              <p>Pick a text blob or a stamp on the canvas or in the layer strip to start squishing it.</p>
+              <span>Nothing selected</span>
+              <p>Select a layer on the canvas or in the layers strip, or start something new.</p>
+              <div className="no-selection-actions">
+                <button className="orb orb-xs orb-lime" type="button" onClick={addText}>Add Text</button>
+                <button className="orb orb-xs orb-aqua" type="button" onClick={() => focusPresetSearch()}>Browse styles</button>
+              </div>
             </div>
           )}
 
