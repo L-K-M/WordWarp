@@ -2754,8 +2754,60 @@ button.project-open:disabled {
     padding: 8px 12px;
   }
 
+  /* One row has to hold brand, history, document actions, panel toggles and the export controls,
+     so short landscape uses the same compact sizes as a phone. */
+  .brand-logo {
+    height: 36px;
+  }
+
+  .history-actions {
+    gap: 4px;
+  }
+
+  .history-actions .orb {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 9px;
+    font-size: 13px;
+  }
+
+  .document-actions {
+    gap: 4px;
+  }
+
+  .document-actions .orb-sm {
+    min-height: 44px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+
   .topbar-actions {
-    gap: 6px;
+    gap: 4px;
+  }
+
+  .topbar-actions .orb-sm {
+    min-height: 44px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+
+  .topbar-actions .export-format {
+    width: 54px;
+    min-height: 44px;
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+
+  .topbar-actions .export-scale {
+    width: 46px;
+    padding-inline: 3px;
+  }
+
+  .topbar-actions .export-button {
+    min-width: 78px;
+    min-height: 44px;
+    padding: 0 10px;
+    font-size: 12px;
   }
 
   .licenses-link {
