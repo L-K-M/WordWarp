@@ -34,6 +34,7 @@ import { holdToast, resumeToast, useUiStore } from '../state/ui-store';
 import { type FontCatalogEntry } from '../text/fonts';
 import { DocumentCanvas, type GestureKind } from '../ui/DocumentCanvas';
 import { FontPicker } from '../ui/FontPicker';
+import { MotionTimeline } from '../ui/MotionTimeline';
 import { PresetPreview } from '../ui/PresetPreview';
 import { RackResizer } from '../ui/RackResizer';
 import { useKeyboardShortcuts } from './useKeyboardShortcuts';
@@ -220,6 +221,8 @@ export function App() {
     const pauseForReducedMotion = () => {
       if (!reducedMotion.matches) return false;
       setPlayRequested(false);
+      animationTimeRef.current = 0;
+      setAnimationTime(0);
       pushToast('Animation preview is paused by reduced-motion preferences', 'info');
       return true;
     };
@@ -309,6 +312,10 @@ export function App() {
         draft.elements.find((element) => element.id === selectedElement.id)!.animations.push(track);
         documentAnimationDuration(draft);
       });
+      if (!isPlaying) {
+        animationTimeRef.current = 0;
+        setAnimationTime(0);
+      }
       setExpandedItem(track.id);
     } catch (error) {
       pushToast(error instanceof Error ? error.message : 'This animation could not be added.', 'error');
@@ -586,6 +593,10 @@ export function App() {
       if (element?.type !== 'text' && element?.type !== 'shape') return;
       applyPresetToElement(element, preset);
     });
+    if (!isPlaying) {
+      animationTimeRef.current = 0;
+      setAnimationTime(0);
+    }
   };
 
   /**
@@ -807,6 +818,29 @@ export function App() {
     }
   };
 
+  const handleScrub = (time: number) => {
+    if (isPlaying) setPlayRequested(false);
+    animationTimeRef.current = time;
+    setAnimationTime(time);
+  };
+
+  const handleExportFrame = async () => {
+    if (isExporting || !hasAnimations) return;
+    setIsExporting(true);
+    setExportProgress(0);
+    try {
+      const frameDocument = evaluateDocumentAtTime(document, animationTime);
+      const result = await exportPng(frameDocument, exportScale);
+      downloadPng(result);
+      pushToast(`Exported frame at ${(animationTime * animationDuration).toFixed(1)} s`, 'success');
+    } catch (error) {
+      pushToast(exportErrorMessage(error), 'error');
+    } finally {
+      setIsExporting(false);
+      setExportProgress(0);
+    }
+  };
+
   const handleShare = async () => {
     try {
       const url = buildShareUrl(document, window.location);
@@ -834,7 +868,7 @@ export function App() {
   // reads an element's starting transform from, and every track evaluates to the document's own
   // values at zero -- so this is what stops a gesture on a paused bounce from writing the bounce's
   // own offset back into the document as if the user had put it there.
-  const previewDocument = evaluateDocumentAtTime(document, isPlaying ? animationTime : 0);
+  const previewDocument = evaluateDocumentAtTime(document, hasAnimations ? animationTime : 0);
   const fitZoomToViewport = () => {
     const viewport = window.document.querySelector('.canvas-viewport');
     const wrap = window.document.querySelector<HTMLElement>('.artboard-wrap');
@@ -1094,6 +1128,16 @@ export function App() {
             </div>
           </div>
 
+          <div className="canvas-footer">
+          {hasAnimations && (
+            <MotionTimeline
+              duration={animationDuration}
+              time={animationTime}
+              onScrub={handleScrub}
+              onExportFrame={() => void handleExportFrame()}
+              exporting={isExporting}
+            />
+          )}
           <div className="zoom-strip">
             <button className="orb orb-xs orb-aqua" type="button" onClick={fitZoomToViewport}>Fit</button>
             <button className="orb orb-xs orb-grape" type="button" onClick={() => setZoom(1)}>100%</button>
@@ -1109,13 +1153,17 @@ export function App() {
                 // Pausing shows frame zero rather than freezing where the loop stopped, so that
                 // a drag always reads the document's own transform. Rewinding here keeps the
                 // resume honest too: playback restarts from the frame that is on screen.
-                if (isPlaying) animationTimeRef.current = 0;
+                if (isPlaying) {
+                  animationTimeRef.current = 0;
+                  setAnimationTime(0);
+                }
                 setPlayRequested(!isPlaying);
               }}
               aria-pressed={isPlaying}
             >
               {isPlaying ? 'Pause' : 'Play'}
             </button>
+          </div>
           </div>
         </main>
 

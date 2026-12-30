@@ -72,6 +72,12 @@ body {
 
 /* Redundant with the global reduced-motion block at the end of this file, kept local so the
    loading pulse's intent is obvious where it is declared. */
+@media (max-width: 400px) {
+  .motion-label {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .loading-screen {
     animation: none;
@@ -815,7 +821,7 @@ button:disabled {
   display: grid;
   min-width: 0;
   min-height: 0;
-  grid-template-rows: 62px minmax(0, 1fr) 60px;
+  grid-template-rows: 62px minmax(0, 1fr) auto;
   background: transparent;
 }
 
@@ -1049,12 +1055,63 @@ button:disabled {
   transform: translate(-50%, -50%);
 }
 
+.canvas-footer {
+  display: grid;
+  grid-template-rows: auto auto;
+  border-top: 2px dashed rgb(23 183 189 / 35%);
+}
+
+.motion-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 2px dashed rgb(23 183 189 / 35%);
+  background: rgb(3 38 44 / 40%);
+}
+
+.motion-scrubber {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.motion-scrubber .goo-range {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+}
+
+.motion-label {
+  color: var(--mint);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.motion-time {
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.motion-export {
+  min-height: 40px;
+  padding: 0 14px;
+  font-size: 12px;
+}
+
 .zoom-strip {
   display: flex;
+  min-height: 60px;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  border-top: 2px dashed rgb(23 183 189 / 35%);
 }
 
 .inspector-section,
@@ -1926,7 +1983,7 @@ button:disabled {
   }
 
   .canvas-panel {
-    grid-template-rows: 60px minmax(0, 1fr) 60px;
+    grid-template-rows: 60px minmax(0, 1fr) auto;
   }
 
   .tool-group button,
@@ -1937,6 +1994,15 @@ button:disabled {
 
   .zoom-strip {
     gap: 6px;
+  }
+
+  .motion-strip {
+    gap: 6px;
+    padding: 8px 10px;
+  }
+
+  .motion-export {
+    padding: 0 10px;
   }
 
   .layer-actions {
