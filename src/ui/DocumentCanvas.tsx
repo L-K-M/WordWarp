@@ -20,7 +20,7 @@ import {
 } from '../geometry/handles';
 import { applyMatrix, invertMatrix } from '../geometry/matrix';
 import type { Element as DocumentElement, Point, Transform, WordWarpDocument } from '../model/types';
-import { PreviewRenderer } from '../render/preview';
+import { PreviewRenderer, type PreviewMode } from '../render/preview';
 import { ensureFontsForDocument } from '../text/fonts';
 
 /** What a drag is doing, for the history entry it opens. */
@@ -40,6 +40,8 @@ interface DocumentCanvasProps {
   /** What a screen reader says about the keys this canvas answers to. */
   keyboardHelp?: string;
   interactionEnabled?: boolean;
+  /** Transient gestures have no host revision to acknowledge until committed. */
+  previewMode?: PreviewMode;
   onRendered?: (width: number, height: number) => void;
   onRendererError?: (message: string) => void;
 }
@@ -66,6 +68,7 @@ const SCALE_HANDLE_SIZE = 11;
 const ROTATE_HANDLE_SIZE = 13;
 const SKEW_HANDLE_SIZE = 11;
 const HANDLE_HIT_SIZE = 24;
+const PREVIEW_SETTLE_MS = 180;
 /** Touch pointers need the full 44 CSS px target even though the glyph itself stays small. */
 const COARSE_HANDLE_HIT_SIZE = 44;
 
@@ -83,10 +86,13 @@ export function DocumentCanvas({
   onEditText,
   keyboardHelp = KEYBOARD_HELP,
   interactionEnabled = true,
+  previewMode = 'full',
   onRendered,
   onRendererError,
 }: DocumentCanvasProps) {
-  const deferredDocument = useDeferredValue(document);
+  const deferred = useDeferredValue(document);
+  // Native render acknowledgements belong to the exact document passed by the host.
+  const deferredDocument = onRendered ? document : deferred;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<DragState | null>(null);
   const renderedRef = useRef(onRendered);
@@ -128,7 +134,7 @@ export function DocumentCanvas({
     return () => media.removeEventListener('change', sync);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     try {
@@ -185,32 +191,42 @@ export function DocumentCanvas({
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => {
-    // An occluded webview suspends rAF indefinitely (headless CI, backgrounded
-    // window), so a timer backs it up -- whichever runs first does the pass.
-    let ran = false;
-    const run = () => {
-      if (ran) return;
-      ran = true;
+  useLayoutEffect(() => {
+    // Cancel pending detail work synchronously when a new preview replaces it.
+    let refinement: ReturnType<typeof setTimeout> | undefined;
+    const paint = (mode: PreviewMode) => {
       try {
-        const result = rendererRef.current?.render(deferredDocument);
+        const result = rendererRef.current?.render(deferredDocument, mode);
         if (!result) return;
         setFrames(Object.fromEntries(result.elementFrames));
         setError(null);
-        renderedRef.current?.(deferredDocument.canvas.width, deferredDocument.canvas.height);
+        const canvas = canvasRef.current;
+        const { width, height } = deferredDocument.canvas;
+        if (mode !== 'dragging') renderedRef.current?.(width, height);
+        if (mode === 'editing' && canvas && (canvas.width !== width || canvas.height !== height)) {
+          refinement = setTimeout(() => paint('full'), PREVIEW_SETTLE_MS);
+        }
       } catch (renderError) {
         const message = renderError instanceof Error ? renderError.message : 'Preview render failed';
         setError(message);
         rendererErrorRef.current?.(message);
       }
     };
+    // An occluded webview may suspend animation frames indefinitely.
+    let ran = false;
+    const run = () => {
+      if (ran) return;
+      ran = true;
+      paint(previewMode);
+    };
     const frame = requestAnimationFrame(run);
     const fallback = setTimeout(run, 250);
     return () => {
       cancelAnimationFrame(frame);
       clearTimeout(fallback);
+      clearTimeout(refinement);
     };
-  }, [deferredDocument, fontsReady]);
+  }, [deferredDocument, fontsReady, previewMode]);
 
   const selectedElement = document.elements.find((element) => element.id === selectedElementId);
   const selectedFrame = selectedElementId ? frames[selectedElementId] : undefined;
