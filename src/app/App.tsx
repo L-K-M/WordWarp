@@ -33,6 +33,7 @@ import { PRESET_SIZE_LABELS, PRESET_SIZES, useEditorStore } from '../state/edito
 import { holdToast, resumeToast, useUiStore } from '../state/ui-store';
 import { type FontCatalogEntry } from '../text/fonts';
 import { DocumentCanvas, type GestureKind } from '../ui/DocumentCanvas';
+import { ExportCopyButton } from '../ui/ExportCopyButton';
 import { FontPicker } from '../ui/FontPicker';
 import { PresetPreview } from '../ui/PresetPreview';
 import { RackResizer } from '../ui/RackResizer';
@@ -777,7 +778,10 @@ export function App() {
       if (exportFormat === 'png') {
         const result = await exportPng(document, exportScale);
         downloadPng(result);
-        pushToast(`Exported ${result.width} x ${result.height} transparent PNG`, 'success');
+        pushToast(
+          `Exported ${result.width} x ${result.height} ${document.canvas.background ? 'PNG with background' : 'transparent PNG'}`,
+          'success',
+        );
       } else {
         const result = await exportAnimation(document, {
           format: exportFormat,
@@ -952,6 +956,7 @@ export function App() {
           <button className="export-button orb orb-lg orb-sun" type="button" onClick={() => void handleExport()} disabled={isExporting}>
             {isExporting ? `${Math.round(exportProgress * 100)}%` : `Export ${exportFormat.toUpperCase()}`} <span aria-hidden="true">✦</span>
           </button>
+          <ExportCopyButton document={document} scale={exportScale} disabled={isExporting} onToast={pushToast} />
           <a className="licenses-link" href={`${import.meta.env.BASE_URL}licenses/index.html`} target="_blank" rel="noopener">Licenses</a>
         </div>
       </header>
