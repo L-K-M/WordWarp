@@ -587,9 +587,9 @@ export function App() {
   };
 
   /**
-   * Apply a style to the selected text or stamp and remember which style was used, so Surprise me
-   * can avoid repeating it. Returns false when nothing was applied; the empty-selection fallback
-   * and lock handling belong to the rack action work on main, not here.
+   * Apply a style to the selected text or stamp, remember it so Surprise me can avoid repeating
+   * it, and return whether anything was applied. Returns false when the selection is missing or
+   * is not text or a stamp.
    */
   const applyPreset = (preset: Preset): boolean => {
     if (!selectedElement || (selectedElement.type !== 'text' && selectedElement.type !== 'shape')) {
@@ -1070,9 +1070,7 @@ export function App() {
                     className="preset-favourite"
                     type="button"
                     aria-pressed={favourite}
-                    aria-label={favourite
-                      ? `Remove ${preset.name} from favourites`
-                      : `Add ${preset.name} to favourites`}
+                    aria-label={`Favourite: ${preset.name}`}
                     title={favourite
                       ? `Remove ${preset.name} from favourites`
                       : `Add ${preset.name} to favourites`}

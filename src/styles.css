@@ -753,7 +753,7 @@ button:disabled {
 .preset-favourite {
   position: absolute;
   right: 0;
-  bottom: 4px;
+  bottom: -7px;
   display: grid;
   width: var(--favourite-size);
   height: var(--favourite-size);
@@ -846,7 +846,12 @@ button:disabled {
 
 .preset-meta {
   display: block;
-  padding: 9px calc(var(--favourite-size) + 8px) 4px 3px;
+  padding: 9px 3px 4px;
+}
+
+/* The category line reserves the heart's column; the name above it keeps the full card width. */
+.preset-meta small {
+  padding-right: calc(var(--favourite-size) + 4px);
 }
 
 .preset-meta strong,
@@ -2154,7 +2159,7 @@ button:disabled {
   }
 
   .preset-favourite {
-    bottom: 2px;
+    bottom: -11px;
   }
 
   .effect-color-controls input[type="color"] {

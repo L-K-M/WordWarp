@@ -10,11 +10,11 @@ test('keeps favourite styles across filters and reloads', async ({ page }, testI
     has: page.locator('strong', { hasText: /^Gold Bar$/ }),
   });
   const favourite = goldBar.locator('.preset-favourite');
-  await expect(favourite).toHaveAttribute('aria-label', 'Add Gold Bar to favourites');
+  await expect(favourite).toHaveAttribute('aria-label', 'Favourite: Gold Bar');
   await expect(favourite).toHaveAttribute('aria-pressed', 'false');
   await favourite.click();
   await expect(favourite).toHaveAttribute('aria-pressed', 'true');
-  await expect(favourite).toHaveAttribute('aria-label', 'Remove Gold Bar from favourites');
+  await expect(favourite).toHaveAttribute('aria-label', 'Favourite: Gold Bar');
   await expect(favourite).toHaveAttribute('title', 'Remove Gold Bar from favourites');
 
   await page.locator('.preset-categories button', { hasText: /^Favourites$/ }).click();
@@ -26,7 +26,7 @@ test('keeps favourite styles across filters and reloads', async ({ page }, testI
   await page.locator('.preset-categories button', { hasText: /^Favourites$/ }).click();
   await expect(page.locator('.preset-card strong')).toHaveText('Gold Bar');
 
-  await page.getByRole('button', { name: 'Remove Gold Bar from favourites' }).click();
+  await page.getByRole('button', { name: 'Favourite: Gold Bar' }).click();
   await expect(page.getByText('No favourites yet. Tap the heart on a style to keep it here.')).toBeVisible();
   await page.getByRole('button', { name: 'Show all styles' }).click();
   await expect(page.locator('.preset-card')).toHaveCount(125);
@@ -89,7 +89,7 @@ test('surprise with nothing selected explains and leaves the document alone', as
   expect(await page.locator('.history-actions button').first().evaluate((node) => (node as HTMLButtonElement).disabled)).toBe(true);
 });
 
-test('keeps the card height and keeps long names clear of the heart', async ({ page }) => {
+test('keeps the card height, full name width and heart on the category line', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('./');
   await page.waitForSelector('.preset-card', { state: 'attached' });
@@ -104,35 +104,43 @@ test('keeps the card height and keeps long names clear of the heart', async ({ p
   }
   await expect(readout).toHaveText('S');
 
-  for (const name of ['Satin Stitch Sampler', 'Cross-Polar Crystal']) {
+  const names = ['Satin Stitch Sampler', 'Cross-Polar Crystal'];
+  for (const name of names) {
     await page.locator('#preset-search').fill(name);
     const tile = page.locator('.preset-tile').first();
     await expect(tile.locator('strong')).toHaveText(name);
     const layout = await tile.evaluate((node) => {
       const card = node.querySelector('.preset-card')!.getBoundingClientRect();
-      const title = node.querySelector('.preset-meta strong')!.getBoundingClientRect();
+      const titleNode = node.querySelector('.preset-meta strong')!;
+      const category = node.querySelector('.preset-meta small')!.getBoundingClientRect();
       const heart = node.querySelector('.preset-favourite')!.getBoundingClientRect();
       const coarse = matchMedia('(pointer: coarse)').matches;
       return {
         tileHeight: node.getBoundingClientRect().height,
         cardHeight: card.height,
-        titleRight: title.right,
-        titleTop: title.top,
-        titleBottom: title.bottom,
-        heartLeft: heart.left,
+        cardWidth: card.width,
+        titleClientWidth: titleNode.clientWidth,
+        titleScrollWidth: titleNode.scrollWidth,
+        titleTop: titleNode.getBoundingClientRect().top,
+        titleBottom: titleNode.getBoundingClientRect().bottom,
+        categoryCenter: category.top + category.height / 2,
         heartTop: heart.top,
         heartBottom: heart.bottom,
+        heartCenter: heart.top + heart.height / 2,
         heartWidth: heart.width,
         heartHeight: heart.height,
         coarse,
       };
     });
     expect(layout.tileHeight, name).toBeCloseTo(layout.cardHeight, 1);
-    expect(layout.titleRight, name).toBeLessThanOrEqual(layout.heartLeft + 0.5);
-    expect(layout.titleBottom, name).toBeGreaterThan(layout.heartTop);
-    expect(layout.titleTop, name).toBeLessThan(layout.heartBottom);
+    expect(layout.titleClientWidth, name).toBeCloseTo(layout.cardWidth - 6, 0);
+    expect(Math.abs(layout.heartCenter - layout.categoryCenter), name).toBeLessThanOrEqual(2);
+    expect(layout.heartTop, name).toBeLessThan(layout.titleBottom);
+    expect(layout.heartBottom, name).toBeGreaterThan(layout.cardHeight);
     const minimum = layout.coarse ? 44 : 36;
     expect(layout.heartWidth, name).toBeGreaterThanOrEqual(minimum);
     expect(layout.heartHeight, name).toBeGreaterThanOrEqual(minimum);
+    expect(layout.titleScrollWidth, name).toBeGreaterThanOrEqual(0);
+    expect(layout.titleTop, name).toBeLessThan(layout.titleBottom);
   }
 });
