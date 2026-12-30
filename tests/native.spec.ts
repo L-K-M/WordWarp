@@ -384,6 +384,92 @@ test('moves and resizes artwork with real canvas gestures, undoes each gesture, 
   expect(await events(page, 'error')).toEqual([]);
 });
 
+test('Android refines text and effect edits without dropping their acknowledgements', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 500 });
+  await launch(page, 'android');
+  const original = await rendered(page);
+  const opacity = fields(original.inspector).find((item) => item.path.join('/') === 'elements/0/effects/0/opacity')!;
+  const widths = await page.evaluate((fieldId) => {
+    const canvas = document.querySelector('canvas')!;
+    const { wordwarp } = window as unknown as NativeWindow;
+    return new Promise<number[]>((resolve) => {
+      const seen: number[] = [];
+      const observer = new MutationObserver(() => {
+        seen.push(canvas.width);
+        if (seen.length === 1) wordwarp.dispatch({ type: 'setField', fieldId, value: 0.65 });
+        if (seen.length > 1 && canvas.width === 1200) {
+          observer.disconnect();
+          resolve(seen);
+        }
+      });
+      observer.observe(canvas, { attributes: true, attributeFilter: ['width'] });
+      wordwarp.dispatch({ type: 'setText', text: 'Edited' });
+    });
+  }, opacity.id);
+  expect(widths).toEqual([400, 1200]);
+  const updates = await events(page, 'state');
+  expect(updates.map((event) => event.state.text)).toEqual(['Edited', 'Edited']);
+  expect(updates[1].state.document.elements[0].effects[0].opacity).toBe(0.65);
+  expect((await rendered(page)).revision).toBe(original.revision + 2);
+  expect(await events(page, 'render-failed')).toEqual([]);
+});
+
+test('Android draws locally during a drag, commits once and refines the preview', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 500 });
+  await launch(page, 'android');
+  const original = await rendered(page);
+  const { width, height } = original.document.canvas;
+  const canvas = page.locator('canvas');
+  const outline = page.locator('.selection-outline');
+  await expect(outline).toBeVisible();
+  const box = (await outline.boundingBox())!;
+  // WebKit rounds the press to a CSS pixel but can deliver fractional moves.
+  const x = Math.round(box.x + box.width / 2);
+  const y = Math.round(box.y + box.height / 2);
+  const initial = original.document.elements[0].transform;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 32, y, { steps: 8 });
+  await expect.poll(async () => (await outline.boundingBox())!.x).toBeCloseTo(box.x + 32, 0);
+  await expect(canvas).toHaveAttribute('width', '400');
+  expect(await events(page, 'state')).toHaveLength(0);
+  await page.mouse.up();
+  const updated = await rendered(page);
+  expect(await events(page, 'state')).toHaveLength(1);
+  expect(updated.document.elements[0].transform.x).toBeCloseTo(initial.x + 32 * width / (await canvas.boundingBox())!.width, 1);
+  await expect(canvas).toHaveAttribute('width', String(width));
+  await expect(canvas).toHaveAttribute('height', String(height));
+  await dispatch(page, { type: 'undo' });
+  expect((await currentState(page)).document.elements[0].transform).toEqual(initial);
+});
+
+test('Android flushes an interrupted drag before saving and ignores late moves', async ({ page }) => {
+  await launch(page, 'android');
+  const original = await rendered(page);
+  const outline = page.locator('.selection-outline');
+  await expect(outline).toBeVisible();
+  const box = (await outline.boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 20, y);
+  await dispatch(page, { type: 'getDocument', id: 'during-drag' });
+  const saved = (await events(page, 'document'))[0].document;
+  expect(saved.elements[0].transform.x).toBeGreaterThan(original.document.elements[0].transform.x);
+  await dispatch(page, { type: 'setText', text: 'Updated' });
+  await page.mouse.move(x + 60, y);
+  await page.mouse.up();
+  const latest = await rendered(page);
+  expect(latest.text).toBe('Updated');
+  expect(latest.document.elements[0].transform).toEqual(saved.elements[0].transform);
+  expect(await events(page, 'state')).toHaveLength(2);
+  await dispatch(page, { type: 'undo' });
+  expect((await currentState(page)).document.elements[0].transform).toEqual(saved.elements[0].transform);
+  await dispatch(page, { type: 'undo' });
+  expect((await currentState(page)).document.elements[0].transform).toEqual(original.document.elements[0].transform);
+});
+
 test('releases every touch after a pinch crosses the viewport and keeps gesture undo available', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'Real multitouch injection uses Chromium CDP.');
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -400,8 +486,10 @@ test('releases every touch after a pinch crosses the viewport and keeps gesture 
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [first] });
   first.x += 15;
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [first] });
-  await expect.poll(async () => (await currentState(page)).document.elements[0].transform.x).toBeGreaterThan(original.x);
+  // The live outline moves before the native host receives the single committed edit.
+  await expect.poll(async () => (await outline.boundingBox())!.x).toBeGreaterThan(box.x);
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [first, second] });
+  await expect.poll(async () => (await currentState(page)).document.elements[0].transform.x).toBeGreaterThan(original.x);
   await expect(page.locator('.selection-handle')).toHaveCount(0);
 
   // The first finger began an element drag. Starting a pinch must transfer that capture to the
