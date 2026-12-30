@@ -36,6 +36,41 @@ test.describe('workspace proportions', () => {
     }
   });
 
+  test('Fit fits very tall and very wide documents inside the canvas viewport', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    for (const [width, height] of [[200, 3000], [3000, 200]] as const) {
+      await page.goto('./');
+      await page.getByRole('tab', { name: 'Canvas', exact: true }).click();
+      const canvasPanel = page.getByRole('tabpanel', { name: 'Canvas', exact: true });
+      await canvasPanel.getByLabel('Width', { exact: true }).fill(String(width));
+      await canvasPanel.getByLabel('Height', { exact: true }).fill(String(height));
+      await page.getByRole('button', { name: 'Fit', exact: true }).click();
+
+      const fitsInViewport = () => page.evaluate(() => {
+        const viewport = document.querySelector('.canvas-viewport');
+        const wrap = document.querySelector('.artboard-wrap');
+        if (!viewport || !wrap) throw new Error('Canvas viewport is unavailable');
+        const styles = getComputedStyle(viewport);
+        const availableWidth = viewport.clientWidth
+          - Number.parseFloat(styles.paddingLeft) - Number.parseFloat(styles.paddingRight);
+        const availableHeight = viewport.clientHeight
+          - Number.parseFloat(styles.paddingTop) - Number.parseFloat(styles.paddingBottom);
+        const rect = wrap.getBoundingClientRect();
+        return {
+          fits: rect.width <= availableWidth + 1 && rect.height <= availableHeight + 1,
+          rectHeight: Math.round(rect.height),
+          availableHeight: Math.round(availableHeight),
+          zoom: document.querySelector('.zoom-strip output')?.textContent?.trim(),
+        };
+      });
+      await expect.poll(async () => (await fitsInViewport()).fits,
+        `full ${width}x${height} canvas is not visible after Fit`).toBe(true);
+      const measured = await fitsInViewport();
+      expect(Number.parseFloat(measured.zoom ?? '0')).toBeGreaterThanOrEqual(10);
+      expect(measured.rectHeight).toBeLessThanOrEqual(measured.availableHeight + 1);
+    }
+  });
+
   test('uses the tablet canvas width for a larger artboard', async ({ page }) => {
     await page.setViewportSize({ width: 1024, height: 768 });
     await page.goto('./');

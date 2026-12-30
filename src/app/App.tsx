@@ -1564,7 +1564,11 @@ export function App() {
             </span>
           </div>
 
-          <div className="canvas-viewport" ref={viewportRef}>
+          <div
+            className="canvas-viewport"
+            ref={viewportRef}
+            style={{ '--artboard-aspect': String(document.canvas.width / document.canvas.height) } as CSSProperties}
+          >
             <div
               className="artboard-wrap"
               ref={wrapRef}

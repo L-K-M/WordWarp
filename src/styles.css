@@ -977,6 +977,10 @@ button:disabled {
   overflow: hidden;
   min-height: 0;
   padding: 36px 28px 32px;
+
+  /* Size container so the artboard can be capped by the viewport's free height in `cqh` units.
+     cqh follows the content box, which is the space inside this padding. */
+  container-type: size;
   place-items: center;
   touch-action: none;
   background:
@@ -996,7 +1000,9 @@ button:disabled {
 }
 
 .artboard-wrap {
-  width: min(92%, 1180px);
+  /* Height times the document's aspect ratio keeps very tall documents inside the viewport, so
+     Fit never needs a zoom below the store's 10% floor to show the whole canvas. */
+  width: min(92%, 1180px, calc(100cqh * var(--artboard-aspect, 1.905)));
   min-width: 0;
   transform-origin: center;
 }
@@ -2675,8 +2681,8 @@ button.project-open:disabled {
   }
 
   .artboard-wrap {
-    min-width: 260px;
-    width: 96%;
+    width: min(96%, calc(100cqh * var(--artboard-aspect, 1.905)));
+    min-width: 0;
   }
 
   /* Two rows in the film strip: the layers get the full width above, and all five layer
