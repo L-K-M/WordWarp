@@ -7,7 +7,7 @@ test('scrubs an animation, pauses playback and exports the current frame', async
   const timeline = page.getByRole('group', { name: 'Animation timeline' });
   await expect(timeline).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Glitter Text' }).click();
+  await page.locator('.preset-card', { hasText: 'Glitter Text' }).click();
   await expect(timeline).toBeVisible();
   const slider = page.getByRole('slider', { name: 'Animation time' });
   const play = page.locator('.zoom-strip button[aria-pressed]').first();

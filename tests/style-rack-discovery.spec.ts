@@ -70,7 +70,7 @@ test('explains an empty search and finds occasion aliases', async ({ page }, tes
   await page.goto('./');
 
   await page.locator('#preset-search').fill('zzzzz');
-  await expect(page.locator('.preset-panel').getByText('No styles match this search.')).toBeVisible();
+  await expect(page.locator('.preset-panel').getByText('No styles match these filters.')).toBeVisible();
   await expect(page.locator('.preset-panel').getByRole('button', { name: 'Show all styles' })).toHaveCount(0);
 
   await page.locator('#preset-search').fill('halloween');
@@ -79,7 +79,7 @@ test('explains an empty search and finds occasion aliases', async ({ page }, tes
   await expect(page.locator('.preset-card').filter({ hasText: 'Rose Gold' })).toHaveCount(1);
 });
 
-test('surprise with nothing selected explains and leaves the document alone', async ({ page }, testInfo) => {
+test('surprise with nothing selected styles the topmost layer in one undo step', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
@@ -88,8 +88,10 @@ test('surprise with nothing selected explains and leaves the document alone', as
   await page.mouse.click(box.x + 8, box.y + 8);
   await expect(page.locator('.no-selection')).toBeVisible();
   await page.getByRole('button', { name: 'Surprise me' }).click();
-  await expect(page.locator('.toast').last()).toContainText('Select a text or stamp layer to try a surprise.');
-  await expect(page.locator('.no-selection')).toBeVisible();
+  await expect(page.locator('.toast').last()).toContainText('Surprise:');
+  await expect(page.locator('.no-selection')).toHaveCount(0);
+  await expect(page.locator('.layer-item.selected')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
   expect(await page.locator('.history-actions button').first().evaluate((node) => (node as HTMLButtonElement).disabled)).toBe(true);
 });
 
