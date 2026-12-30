@@ -653,6 +653,10 @@ Costs: about 15 KB instead of 131, but only the owner has the original.
 
 ### Drafts of this review
 
+These drafts came into `main` together, through the branch
+`review/all-drafts-2026-12`. The text below describes them as they were during
+the review.
+
 Each draft starts from `main` and works alone. The last column only makes the merge easier.
 
 | PR | What somebody using the app notices | Best merged after |
