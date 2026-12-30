@@ -58,4 +58,23 @@ describe('autosave', () => {
     expect(mockedSaveDocument.mock.calls[1]![0].name).toBe('Retry me');
     autosave.stop();
   });
+
+  it('compares a document that comes back unsaved with the revision it was last saved at', async () => {
+    mockedSaveDocument.mockResolvedValue(undefined);
+    let tick = 0;
+    const store = createDocumentStore(createDefaultDocument(), {
+      isoClock: () => new Date(1_700_000_000_000 + tick++).toISOString(),
+    });
+    const savedRevision = store.getState().document.meta.modified;
+    const autosave = startAutosave(store, undefined, 60_000);
+
+    store.getState().updateDocument('Edit', (draft) => { draft.name = 'Not saved yet'; });
+    const edited = store.getState().document;
+    store.getState().replaceDocument(createDefaultDocument());
+    store.getState().replaceDocument(edited);
+    await autosave.flush();
+
+    expect(mockedSaveDocument).toHaveBeenLastCalledWith(edited, savedRevision);
+    autosave.stop();
+  });
 });

@@ -92,7 +92,7 @@ export function startAutosave(
   }
   const unsubscribe = store.subscribe((state, previous) => {
     if (state.document === previous.document) return;
-    if (state.document.id !== previous.document.id) {
+    if (state.document.id !== previous.document.id && !savedRevisions.has(state.document.id)) {
       savedRevisions.set(state.document.id, state.document.meta.modified);
     }
     latest = state.document;
