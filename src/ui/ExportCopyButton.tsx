@@ -42,7 +42,8 @@ export function ExportCopyButton({
       disabled={disabled || copying}
       onClick={() => void handleCopy()}
     >
-      {copying ? 'Copying…' : 'Copy'}
+      <span className="export-copy-label">{copying ? 'Copying…' : 'Copy'}</span>
+      <span className="export-copy-symbol" aria-hidden="true">{copying ? '…' : '⧉'}</span>
     </button>
   );
 }

@@ -130,18 +130,25 @@ test('renders no Copy button when the browser cannot copy images', async ({ page
   await expect(page.getByRole('button', { name: 'Copy PNG' })).toHaveCount(0);
 });
 
-test('offers Copy in the Canvas tab when the header hides it on narrow screens', async ({ page }, testInfo) => {
+test('keeps one Copy button reachable in the narrow header and uses a symbol on phones', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
   await stubClipboard(page);
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.goto('./');
   await page.getByRole('button', { name: 'WordWarp Your Gooey Type Lab' }).waitFor();
-  await expect(page.getByRole('button', { name: 'Copy PNG' })).toHaveCount(0);
-  await page.getByRole('tab', { name: 'Canvas', exact: true }).click();
   const copy = page.getByRole('button', { name: 'Copy PNG' });
-  await expect(copy).toBeVisible();
+  await expect(copy).toHaveCount(1);
+  await expect(copy).toContainText('Copy');
+  await page.getByRole('tab', { name: 'Canvas', exact: true }).click();
   await page.getByRole('checkbox', { name: 'Crop export to artwork' }).uncheck();
   await page.getByLabel('Export resolution').selectOption('1');
   await copy.click();
   await expect(page.getByText('Copied 1200 x 630 PNG')).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(copy).toHaveCount(1);
+  await expect(copy).toHaveAttribute('aria-label', 'Copy PNG');
+  await expect(copy).toHaveAttribute('title', 'Copy a PNG at 1x to the clipboard');
+  await expect(copy.locator('.export-copy-symbol')).toBeVisible();
+  await expect(copy.locator('.export-copy-label')).toBeHidden();
 });

@@ -2210,30 +2210,25 @@ button:disabled {
   background-size: 10px 10px;
 }
 
-.canvas-crop-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.canvas-crop-row .metadata-checkbox {
-  flex: 1;
-  min-width: 0;
-}
-
-.canvas-crop-copy {
+.export-copy-symbol {
   display: none;
-  flex: 0 0 auto;
 }
 
-@media (max-width: 1050px) {
-  .topbar-actions .export-copy-button {
+/* On a phone the header action row is tight: the Copy action becomes its clipboard symbol
+   (named by aria-label and title) and the Export button drops its format word. The format-name
+   and export-star classes only exist when the two-row header is present. */
+@media (max-width: 740px) {
+  .export-copy-label {
     display: none;
   }
 
-  .canvas-crop-copy {
-    display: inline-flex;
+  .export-copy-symbol {
+    display: inline;
+  }
+
+  .export-format-name,
+  .export-star {
+    display: none;
   }
 }
 
