@@ -193,8 +193,8 @@ test.describe('canvas accessibility', () => {
     const centre = before.reduce((sum, point) => [sum[0] + point[0] / 4, sum[1] + point[1] / 4], [0, 0]);
     const startX = canvasBox.x + (centre[0] / 1200) * canvasBox.width;
     const startY = canvasBox.y + (centre[1] / 630) * canvasBox.height;
-    const moveX = 11;
-    const moveY = 7;
+    const moveX = 60;
+    const moveY = 40;
     await cdp.send('Input.dispatchTouchEvent', {
       type: 'touchStart',
       touchPoints: [{ id: 1, x: startX, y: startY, radiusX: 2, radiusY: 2, force: 1 }],
