@@ -8,13 +8,11 @@ export interface PngExport extends RenderedPng {
   filename: string;
 }
 
+/** The worker never received any work, so trying the main-thread renderer is safe. */
+class WorkerStartError extends Error {}
+
 export async function exportPng(document: WordWarpDocument, scale = 2): Promise<PngExport> {
-  let rendered: RenderedPng;
-  try {
-    rendered = await exportInWorker(document, scale);
-  } catch {
-    rendered = await renderPngOnSurface(document, scale, () => documentCanvas());
-  }
+  const rendered = await renderPng(document, scale);
   const buffer = new Uint8Array(rendered.bytes).buffer;
   return {
     ...rendered,
@@ -32,41 +30,83 @@ export function downloadPng(result: PngExport): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-async function exportInWorker(document: WordWarpDocument, scale: number): Promise<RenderedPng> {
+async function renderPng(document: WordWarpDocument, scale: number): Promise<RenderedPng> {
   if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') {
-    throw new Error('Worker canvas export is unavailable');
+    return renderPngOnSurface(document, scale, () => documentCanvas());
   }
-  const worker = new Worker(new URL('../workers/export.worker.ts', import.meta.url), {
-    type: 'module',
-    name: 'wordwarp-export',
-  });
+  let worker: Worker;
+  try {
+    worker = new Worker(new URL('../workers/export.worker.ts', import.meta.url), {
+      type: 'module',
+      name: 'wordwarp-export',
+    });
+  } catch {
+    // A blocked or unsupported module worker failed before any work began; the main-thread
+    // renderer is the fallback for that capability case only.
+    return renderPngOnSurface(document, scale, () => documentCanvas());
+  }
+  try {
+    return await exportInWorker(worker, document, scale);
+  } catch (error) {
+    if (error instanceof WorkerStartError) {
+      return renderPngOnSurface(document, scale, () => documentCanvas());
+    }
+    throw error;
+  }
+}
+
+async function exportInWorker(
+  worker: Worker,
+  document: WordWarpDocument,
+  scale: number,
+): Promise<RenderedPng> {
   const id = createId();
   return await new Promise<RenderedPng>((resolve, reject) => {
-    const timeout = window.setTimeout(() => {
-      worker.terminate();
-      reject(new Error('PNG export timed out'));
+    let settled = false;
+    let started = false;
+    const timeout = globalThis.setTimeout(() => {
+      finish(() => reject(new Error('PNG export timed out')));
     }, 60_000);
-    worker.onmessage = (event: MessageEvent<ExportWorkerResponse>) => {
-      if (event.data.id !== id) return;
-      window.clearTimeout(timeout);
+    const finish = (complete: () => void) => {
+      if (settled) return;
+      settled = true;
+      globalThis.clearTimeout(timeout);
       worker.terminate();
-      if (event.data.type === 'export-error') {
-        if (event.data.stack) console.error(event.data.stack);
-        reject(new Error(event.data.message));
-      } else {
-        resolve({
-          bytes: new Uint8Array(event.data.bytes),
-          width: event.data.width,
-          height: event.data.height,
-        });
-      }
+      complete();
+    };
+    const failWorker = (message: string) => {
+      finish(() => reject(started ? new Error(message) : new WorkerStartError(message)));
+    };
+    worker.onmessage = (event: MessageEvent<ExportWorkerResponse>) => {
+      if (settled) return;
+      const message = event.data;
+      if (message.id !== id) return;
+      started = true;
+      if (message.type === 'export-ready') return;
+      finish(() => {
+        if (message.type === 'export-error') {
+          if (message.stack) console.error(message.stack);
+          reject(new Error(message.message));
+        } else {
+          resolve({
+            bytes: new Uint8Array(message.bytes),
+            width: message.width,
+            height: message.height,
+          });
+        }
+      });
     };
     worker.onerror = (event) => {
-      window.clearTimeout(timeout);
-      worker.terminate();
-      reject(new Error(event.message || 'PNG export worker failed'));
+      failWorker(event.message || 'PNG export worker failed');
     };
-    worker.postMessage({ type: 'export-png', id, document, scale });
+    worker.onmessageerror = () => {
+      failWorker('PNG export worker returned an unreadable response');
+    };
+    try {
+      worker.postMessage({ type: 'export-png', id, document, scale });
+    } catch (error) {
+      finish(() => reject(new WorkerStartError('The export worker could not be started', { cause: error })));
+    }
   });
 }
 
