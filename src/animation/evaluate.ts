@@ -91,7 +91,9 @@ function applyTrack(element: AnimatedElement, source: AnimatedElement, track: An
   } else if (track.kind === 'specularSweep') {
     for (const effect of element.effects) {
       if (effect.kind !== 'fill') continue;
-      if (effect.paint.kind === 'matcap') effect.paint.rotation = phase * 360;
+      if (effect.paint.kind === 'matcap') {
+        effect.paint.rotation = modulo(effect.paint.rotation + phase * 360, 360);
+      }
       if (effect.paint.kind === 'ramp') effect.paint.angle += phase * 360;
     }
   } else if (track.kind === 'hueCycle') {
@@ -103,7 +105,10 @@ function applyTrack(element: AnimatedElement, source: AnimatedElement, track: An
       if ('paint' in effect && effect.paint.kind === 'gradient') scrollGradient(effect.paint.gradient, phase);
     }
   } else if (track.kind === 'scanlineRoll') {
-    forEachPost(element, 'scanlines', (effect) => { effect.params.offset = phase; });
+    forEachPost(element, 'scanlines', (effect) => {
+      const baseOffset = typeof effect.params.offset === 'number' ? effect.params.offset : 0;
+      effect.params.offset = baseOffset + phase;
+    });
   } else if (track.kind === 'vhsJitter') {
     element.transform.x = source.transform.x + loopingNoise(track.seed, phase) * numberParam(track, 'distance', 5);
     forEachPost(element, 'aberration', (effect) => { effect.params.amount = 2 + Math.abs(cycle) * 4; });
