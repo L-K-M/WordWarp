@@ -32,11 +32,11 @@ export function drawWarpedSurface(
   sourceBounds: Bounds = bounds,
   legacySource: CanvasSurface = source,
 ): void {
-  const hasExtension =
-    sourceBounds.x !== bounds.x ||
-    sourceBounds.y !== bounds.y ||
-    sourceBounds.width !== bounds.width ||
-    sourceBounds.height !== bounds.height;
+  const uMin = warpAxisEdge((sourceBounds.x - bounds.x) / bounds.width);
+  const uMax = warpAxisEdge((sourceBounds.x + sourceBounds.width - bounds.x) / bounds.width);
+  const vMin = warpAxisEdge((sourceBounds.y - bounds.y) / bounds.height);
+  const vMax = warpAxisEdge((sourceBounds.y + sourceBounds.height - bounds.y) / bounds.height);
+  const hasExtension = uMin < 0 || uMax > 1 || vMin < 0 || vMax > 1;
   if (isIdentityWarp(warp)) {
     if (hasExtension) {
       // New ink lives only outside the legacy layout box. Paint those strips from the extended
@@ -55,10 +55,6 @@ export function drawWarpedSurface(
 
   const baseColumns = warp.kind === 'mesh' ? Math.max(8, (warp.mesh?.cols ?? 4) * 4) : 24;
   const baseRows = warp.kind === 'mesh' ? Math.max(6, (warp.mesh?.rows ?? 3) * 4) : 12;
-  const uMin = (sourceBounds.x - bounds.x) / bounds.width;
-  const uMax = (sourceBounds.x + sourceBounds.width - bounds.x) / bounds.width;
-  const vMin = (sourceBounds.y - bounds.y) / bounds.height;
-  const vMax = (sourceBounds.y + sourceBounds.height - bounds.y) / bounds.height;
   const us = warpAxis(uMin, uMax, baseColumns);
   const vs = warpAxis(vMin, vMax, baseRows);
   const sourceAt = (u: number, v: number): Point => [
@@ -105,30 +101,41 @@ export function drawWarpedSurface(
 }
 
 /**
+ * Snap a normalized edge within floating-point noise of 0 or 1 back onto the legacy bounds.
+ *
+ * `sourceWidth / pixelScaleX` can return 1 +/- 2.2e-16 for ordinary sizes, which must not create
+ * a hairline extra cell or an axis value out of order.
+ */
+function warpAxisEdge(value: number): number {
+  if (Math.abs(value) <= 1e-9) return 0;
+  if (Math.abs(value - 1) <= 1e-9) return 1;
+  return value;
+}
+
+/**
  * Grid coordinates in the warp's own 0..1 space, extending past either end for ink overhang.
  *
  * The 0..1 interval always keeps the same number of cells as the legacy mesh, so every existing
  * triangle vertex lands exactly where it did before. Extra strips subdivide evenly across the
  * source window outside the layout box, where the warp mapping extrapolates or clamps gently.
+ * The source box always contains the layout box, so min <= 0 and max >= 1 by construction.
  */
-function warpAxis(min: number, max: number, steps: number): number[] {
+export function warpAxis(min: number, max: number, steps: number): number[] {
+  const low = Math.min(0, warpAxisEdge(min));
+  const high = Math.max(1, warpAxisEdge(max));
   const coordinates: number[] = [];
-  if (min < 0) {
-    const extra = Math.max(1, Math.ceil(-min * steps));
+  if (low < 0) {
+    const extra = Math.max(1, Math.ceil(-low * steps));
     for (let index = 0; index < extra; index += 1) {
-      coordinates.push(min + (-min * index) / extra);
+      coordinates.push(low + (-low * index) / extra);
     }
-  } else if (min > 0) {
-    coordinates.push(min);
   }
   for (let index = 0; index <= steps; index += 1) coordinates.push(index / steps);
-  if (max > 1) {
-    const extra = Math.max(1, Math.ceil((max - 1) * steps));
+  if (high > 1) {
+    const extra = Math.max(1, Math.ceil((high - 1) * steps));
     for (let index = 1; index <= extra; index += 1) {
-      coordinates.push(1 + ((max - 1) * index) / extra);
+      coordinates.push(1 + ((high - 1) * index) / extra);
     }
-  } else if (max < 1) {
-    coordinates.push(max);
   }
   return coordinates;
 }

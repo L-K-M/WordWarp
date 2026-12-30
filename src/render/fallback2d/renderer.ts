@@ -122,12 +122,15 @@ function drawTextElement(
   const extraBottom = Math.ceil(bottomNeed * pixelScaleY);
   const sourceWidth = legacySourceWidth + offsetX + extraRight;
   const sourceHeight = legacySourceHeight + offsetY + extraBottom;
-  const sourceBounds: Bounds = {
-    x: layout.bounds.x - offsetX / pixelScaleX,
-    y: layout.bounds.y - offsetY / pixelScaleY,
-    width: sourceWidth / pixelScaleX,
-    height: sourceHeight / pixelScaleY,
-  };
+  const hasExtension = offsetX !== 0 || offsetY !== 0 || extraRight !== 0 || extraBottom !== 0;
+  const sourceBounds: Bounds = hasExtension
+    ? {
+      x: layout.bounds.x - offsetX / pixelScaleX,
+      y: layout.bounds.y - offsetY / pixelScaleY,
+      width: sourceWidth / pixelScaleX,
+      height: sourceHeight / pixelScaleY,
+    }
+    : layout.bounds;
   const fills = element.effects.filter(
     (effect): effect is FillEffect => effect.enabled && effect.kind === 'fill',
   );
@@ -165,7 +168,7 @@ function drawTextElement(
     offsetY - layout.bounds.y * pixelScaleY,
   );
   let legacySource = source;
-  if (offsetX !== 0 || offsetY !== 0 || sourceWidth !== legacySourceWidth || sourceHeight !== legacySourceHeight) {
+  if (hasExtension) {
     // The legacy surface is painted with the exact old transform and dimensions. Keeping it
     // separate lets old mesh cells reproduce origin/main bit for bit, while the extended surface
     // only feeds the overhang cells outside the legacy layout box.

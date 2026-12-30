@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Point, WarpSpec } from '../../model/types';
-import { isIdentityWarp, outsetTriangle } from './warp';
+import { isIdentityWarp, outsetTriangle, warpAxis } from './warp';
 
 const presetWarp = (preset: WarpSpec['preset'], bend: number): WarpSpec => ({
   kind: 'preset',
@@ -120,5 +120,24 @@ describe('identity warps', () => {
     expect(isIdentityWarp(presetWarp('textArchUp', 0.9))).toBe(false);
     expect(isIdentityWarp({ ...presetWarp('textPlain', 0), distortH: 0.4 })).toBe(false);
     expect(isIdentityWarp({ ...presetWarp('textNoShape', 0), distortV: 0.4 })).toBe(false);
+  });
+});
+
+describe('warp axis snapping', () => {
+  it('ignores floating-point noise around 0 and 1 instead of adding an out-of-order hairline cell', () => {
+    const ratio = (width: number) => {
+      const legacy = Math.ceil(width);
+      const pixelScale = legacy / width;
+      return legacy / pixelScale / width;
+    };
+    const over = ratio(5.539999999999999);
+    const under = ratio(3.69);
+    expect(over).toBeGreaterThan(1);
+    expect(under).toBeLessThan(1);
+    const expected = Array.from({ length: 25 }, (_, index) => index / 24);
+    expect(warpAxis(0, over, 24)).toEqual(expected);
+    expect(warpAxis(0, under, 24)).toEqual(expected);
+    expect(warpAxis(-2.2e-16, 1, 24)).toEqual(expected);
+    expect(warpAxis(0, 1 + 2.2e-16, 24)).toEqual(expected);
   });
 });
