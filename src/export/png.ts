@@ -63,6 +63,7 @@ async function exportInWorker(
   const id = createId();
   return await new Promise<RenderedPng>((resolve, reject) => {
     let settled = false;
+    let started = false;
     const timeout = globalThis.setTimeout(() => {
       finish(() => reject(new Error('PNG export timed out')));
     }, 60_000);
@@ -73,26 +74,33 @@ async function exportInWorker(
       worker.terminate();
       complete();
     };
+    const failWorker = (message: string) => {
+      finish(() => reject(started ? new Error(message) : new WorkerStartError(message)));
+    };
     worker.onmessage = (event: MessageEvent<ExportWorkerResponse>) => {
-      if (event.data.id !== id) return;
+      if (settled) return;
+      const message = event.data;
+      if (message.id !== id) return;
+      started = true;
+      if (message.type === 'export-ready') return;
       finish(() => {
-        if (event.data.type === 'export-error') {
-          if (event.data.stack) console.error(event.data.stack);
-          reject(new Error(event.data.message));
+        if (message.type === 'export-error') {
+          if (message.stack) console.error(message.stack);
+          reject(new Error(message.message));
         } else {
           resolve({
-            bytes: new Uint8Array(event.data.bytes),
-            width: event.data.width,
-            height: event.data.height,
+            bytes: new Uint8Array(message.bytes),
+            width: message.width,
+            height: message.height,
           });
         }
       });
     };
     worker.onerror = (event) => {
-      finish(() => reject(new Error(event.message || 'PNG export worker failed')));
+      failWorker(event.message || 'PNG export worker failed');
     };
     worker.onmessageerror = () => {
-      finish(() => reject(new Error('PNG export worker returned an unreadable response')));
+      failWorker('PNG export worker returned an unreadable response');
     };
     try {
       worker.postMessage({ type: 'export-png', id, document, scale });

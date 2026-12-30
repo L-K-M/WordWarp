@@ -10,5 +10,6 @@ export interface ExportPngRequest {
 export type ExportWorkerRequest = ExportPngRequest;
 
 export type ExportWorkerResponse =
+  | { type: 'export-ready'; id: string }
   | { type: 'export-complete'; id: string; bytes: ArrayBuffer; width: number; height: number }
   | { type: 'export-error'; id: string; message: string; stack?: string };
