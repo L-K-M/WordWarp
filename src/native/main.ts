@@ -25,6 +25,7 @@ import {
   type AnimationTrack,
   type Element,
   type TextElement,
+  type Transform,
   type WordWarpDocument,
 } from '../model/types';
 import {
@@ -32,6 +33,7 @@ import {
   BUILT_IN_PRESETS,
   getPreset,
 } from '../presets/library';
+import type { PreviewMode } from '../render/preview';
 import { get2dContext } from '../render/surface';
 import {
   createDocumentStore,
@@ -76,6 +78,7 @@ function freshDocument(): WordWarpDocument {
   bundledFont(element);
   return doc;
 }
+const android = Boolean(window.WordWarpAndroid);
 const initial = freshDocument();
 const store = createDocumentStore(initial);
 /**
@@ -164,13 +167,17 @@ function snapshot(): NativeState {
     view: { ...view },
   };
 }
-function publish(): void {
+function publish(mode: PreviewMode = 'full'): void {
   postToHost({ type: 'state', state: snapshot() });
-  draw();
+  draw(mode);
 }
-function draw(): void {
+function draw(
+  previewMode: PreviewMode = 'full',
+  document = store.getState().document,
+): void {
   canvas.update({
-    document: store.getState().document,
+    document,
+    previewMode,
     selectedElementId: selection.id,
     revision,
     view: { ...view },
@@ -200,6 +207,30 @@ function edit(title: string, recipe: DocumentRecipe, mergeKey?: string): void {
     mergeKey,
   );
 }
+// A drag on Android is one edit. Keep its latest transform outside the store
+// so each move avoids history patches, inspector rebuilds and native autosaves.
+let androidDrag: { id: string; title: string; transform?: Transform } | null = null;
+
+function applyTransform(title: string, id: string, transform: Transform): void {
+  store.getState().updateDocument(title, (doc) => {
+    const element = doc.elements.find((e) => e.id === id);
+    if (element && !element.locked) element.transform = transform;
+  });
+}
+
+function finishAndroidDrag(): void {
+  const drag = androidDrag;
+  androidDrag = null;
+  if (drag?.transform) applyTransform(drag.title, drag.id, drag.transform);
+}
+
+if (android) {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) finishAndroidDrag();
+  });
+  window.addEventListener('pagehide', finishAndroidDrag);
+}
+
 const canvas = mountCanvas({
   command: dispatch,
   select: (id) => {
@@ -208,16 +239,26 @@ const canvas = mountCanvas({
       publish();
     }
   },
-  begin: (_id, kind) => {
+  begin: (id, kind) => {
     stopPlayback();
-    store.getState().beginTransaction(label(kind) + ' layer');
+    const title = label(kind) + ' layer';
+    if (android) androidDrag = { id, title };
+    else store.getState().beginTransaction(title);
   },
-  transform: (id, transform) =>
-    store.getState().updateDocument('Transform layer', (doc) => {
-      const element = doc.elements.find((e) => e.id === id);
-      if (element && !element.locked) element.transform = transform;
-    }),
-  end: () => store.getState().commitTransaction(),
+  transform: (id, transform) => {
+    if (!android) return applyTransform('Transform layer', id, transform);
+    if (androidDrag?.id !== id) return;
+    androidDrag.transform = transform;
+    const doc = store.getState().document;
+    draw('dragging', {
+      ...doc,
+      elements: doc.elements.map((e) => e.id === id ? { ...e, transform } : e),
+    });
+  },
+  end: () => {
+    if (android) finishAndroidDrag();
+    else store.getState().commitTransaction();
+  },
   viewport: (zoom) => {
     view.zoom = zoom;
     postToHost({ type: 'view', view: { ...view } });
@@ -399,6 +440,9 @@ function dispatch(value: unknown): void {
   }
   const command = parsed.data;
   try {
+    // Save, export, undo and native controls must see the latest position.
+    // Further moves from this pointer cannot overwrite a subsequent command.
+    finishAndroidDrag();
     switch (command.type) {
       case 'setText':
         edit(
@@ -697,13 +741,16 @@ function dispatch(value: unknown): void {
   }
 }
 store.subscribe((current, previous) => {
-  if (current.document !== previous.document) {
+  const changed = current.document !== previous.document;
+  if (changed) {
     revision += 1;
     // Undo or redo can remove the selected layer. The selection follows to the one in its
     // place and back, as it does in the web editor.
     selection.documentChanged(previous.document, current.document);
   }
-  publish();
+  // New and restored documents start at full resolution with empty history.
+  const editing = changed && (current.past.length > 0 || current.future.length > 0);
+  publish(android && editing ? 'editing' : 'full');
 });
 window.wordwarp = { dispatch };
 postToHost({

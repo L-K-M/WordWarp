@@ -79,6 +79,13 @@ reports budget-adjusted frame rates. Hosts validate request IDs/base64 and use n
 Bundled font choices render offline. A document that names a font that is not bundled is
 refused with an explanation.
 
+Android keeps an active layer transform on the canvas until release, cancellation,
+pinch takeover, backgrounding or the next host command. The latest position then
+becomes one undoable edit and one state snapshot. Text and field commands still
+receive individual state acknowledgements. During editing, rendered reports logical
+document dimensions even when the preview temporarily uses fewer pixels. An idle
+redraw restores full detail for the same revision. Exports always use the document.
+
 Hosts must reconcile pending field values with state acknowledgements so earlier
 events cannot overwrite newer native input. A recovery snapshot that retains drafts
 also needs the selected element identity: restore the document, select that element,
