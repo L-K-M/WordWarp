@@ -502,6 +502,22 @@ for (const host of ['mac', 'android'] as const) {
   });
 }
 
+test('shows the guide a dragged layer snaps to', async ({ page }) => {
+  await launch(page);
+  await rendered(page);
+  const canvas = (await page.locator('canvas').boundingBox())!;
+  const centre = { x: canvas.x + canvas.width / 2, y: canvas.y + canvas.height / 2 };
+  await page.mouse.move(centre.x, centre.y);
+  await page.mouse.down();
+  await page.mouse.move(centre.x + 3, centre.y + 3, { steps: 3 });
+  // The layer starts at the centre, so both centre lines hold it.
+  await expect(page.locator('.snap-guide')).toHaveCount(2);
+  for (const guide of await page.locator('.snap-guide').all()) await expect(guide).not.toHaveCSS('stroke', 'none');
+  await page.mouse.up();
+  await expect(page.locator('.snap-guide')).toHaveCount(0);
+  expect(await events(page, 'error')).toEqual([]);
+});
+
 test('moves and resizes artwork with real canvas gestures, undoes each gesture, and pans without editing', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await launch(page);

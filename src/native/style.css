@@ -79,6 +79,13 @@ body {
   stroke: #1675e8;
   stroke-width: 1.5;
 }
+/* Alignment guides while a layer is dragged near an edge or centre line. */
+.snap-guide {
+  stroke: #f02e8c;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+  vector-effect: non-scaling-stroke;
+}
 .selection-handles {
   pointer-events: none;
 }
