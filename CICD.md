@@ -62,9 +62,9 @@ docker compose down --volumes
 
 Native SDK builds and actual host self-tests run separately on their supported platforms; see
 [native verification](native/README.md#verification). No single host is assumed to supply all three
-native SDKs. CI artifact names include the tested SHA. Names of reports and screenshots also include
-the run attempt so reruns remain identifiable. Names of native packages do not: the Fedora job and
-the release take the newest package of each name, whichever attempt built it.
+native SDKs. CI artifact names include the tested SHA and, except for the native packages, the run
+attempt so reruns remain identifiable. The Fedora job and the release take the newest native package
+of each name, whichever attempt built it.
 
 Deployment hosts use `./update.sh [branch]` to fast-forward source, rebuild before replacement, wait
 for the production health check, prune dangling images, and print final Compose status.
