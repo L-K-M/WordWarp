@@ -13,7 +13,7 @@ import { createId } from '../lib/id';
 import {
   STAMP_GROUPS, STAMP_IDS, STAMP_IDS_BY_GROUP,
   type AnimationTrack, type Effect, type Gradient, type Paint, type Point, type Rgba, type ShapeElement, type StampId,
-  type TextElement, type Transform,
+  type TextElement, type Transform, type WordWarpDocument,
 } from '../model/types';
 import { parseDocument } from '../model/schema';
 import { applyInspectorAction, applyInspectorValue, buildInspector, createNativeAnimation, nativeAnimationKinds, type InspectorValue } from '../native/inspector';
@@ -22,7 +22,10 @@ import { stampAspect, stampOutline } from '../geometry/stamps';
 import { rgbaToCss } from '../render/color';
 import brandLogo from '../assets/brand/wordwarp-logo.png';
 import { startAutosave, type AutosaveController } from '../persistence/autosave';
-import { loadActiveDocument, saveDocument } from '../persistence/database';
+import {
+  deleteSavedProject, loadActiveDocument, loadSavedProject, saveDocument, setActiveProject,
+} from '../persistence/database';
+import { downloadProjectFile, readProjectFile } from '../persistence/project-file';
 import { applyPresetToElement, BUILT_IN_PRESETS } from '../presets/library';
 import { previewTextFor } from '../presets/preview-text';
 import { PRESET_CATEGORY_TABS } from '../presets/types';
@@ -36,6 +39,7 @@ import { type FontCatalogEntry } from '../text/fonts';
 import { DocumentCanvas, type GestureKind } from '../ui/DocumentCanvas';
 import { FontPicker } from '../ui/FontPicker';
 import { PresetPreview } from '../ui/PresetPreview';
+import { ProjectsDialog } from '../ui/ProjectsDialog';
 import { RackResizer } from '../ui/RackResizer';
 import { useKeyboardShortcuts } from './useKeyboardShortcuts';
 
@@ -72,6 +76,7 @@ export function App() {
   const [expandedItem, setExpandedItem] = useState<string | null>(null);
   const [newEffectKind, setNewEffectKind] = useState<EffectKind>('stroke');
   const [stampMenuOpen, setStampMenuOpen] = useState(false);
+  const [projectsOpen, setProjectsOpen] = useState(false);
   const [presetQuery, setPresetQuery] = useState('');
   const [presetCategory, setPresetCategory] = useState<PresetCategory | 'all'>('all');
   const [exportFormat, setExportFormat] = useState<ExportFormat>('png');
@@ -418,7 +423,7 @@ export function App() {
     deselect: () => selectElement(null),
     focusSearch: focusPresetSearch,
     nudge: nudgeSelected,
-  }, isHydrated && !isImporting && !isUpdating);
+  }, isHydrated && !isImporting && !isUpdating && !projectsOpen);
 
   const addText = () => {
     const element = createDefaultTextElement();
@@ -907,6 +912,75 @@ export function App() {
     setRestoreError(null);
   };
 
+  const activateDocument = (next: WordWarpDocument) => {
+    autosaveRef.current?.stop();
+    replaceDocument(next);
+    selectElement(next.elements[0]?.id ?? null);
+    clearShareFragment();
+    autosaveRef.current = startAutosave(documentStore, () => pushToast('Autosave is unavailable', 'warning'));
+  };
+
+  const flushCurrentDocument = async () => {
+    await autosaveRef.current?.flush();
+  };
+
+  const renameProject = async (name: string) => {
+    const current = documentStore.getState().document;
+    if (name === current.name) return;
+    updateDocument('Rename project', (draft) => { draft.name = name; }, `project-name:${current.id}`);
+    await flushCurrentDocument();
+  };
+
+  const startNewProject = async () => {
+    await flushCurrentDocument();
+    const fresh = createDefaultDocument();
+    await saveDocument(fresh);
+    activateDocument(fresh);
+  };
+
+  const openProject = async (id: string) => {
+    await flushCurrentDocument();
+    const loaded = await loadSavedProject(id);
+    await setActiveProject(id);
+    activateDocument(loaded);
+  };
+
+  const duplicateProject = async (id: string) => {
+    await flushCurrentDocument();
+    const current = documentStore.getState().document;
+    const source = id === current.id ? structuredClone(current) : await loadSavedProject(id);
+    const now = new Date().toISOString();
+    const copy: WordWarpDocument = {
+      ...source,
+      id: createId(),
+      name: `${source.name} copy`,
+      meta: { ...source.meta, created: now, modified: now },
+    };
+    await saveDocument(copy);
+    activateDocument(copy);
+  };
+
+  const deleteProject = async (id: string) => {
+    await flushCurrentDocument();
+    if (id !== documentStore.getState().document.id) {
+      await deleteSavedProject(id);
+      return;
+    }
+    const fresh = createDefaultDocument();
+    await saveDocument(fresh);
+    activateDocument(fresh);
+    await deleteSavedProject(id);
+  };
+
+  const openProjectFile = async (file: File) => {
+    const loaded = await readProjectFile(file);
+    await flushCurrentDocument();
+    await saveDocument(loaded);
+    activateDocument(loaded);
+  };
+
+  const saveProjectFile = () => downloadProjectFile(documentStore.getState().document);
+
   if (restoreError) {
     return (
       <div className="loading-screen recovery-screen" role="alert">
@@ -972,6 +1046,13 @@ export function App() {
             aria-expanded={rightPanelOpen}
             aria-controls="inspector-panel"
           >Inspect</button>
+          <button
+            className="orb orb-sm orb-grape projects-button"
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={projectsOpen}
+            onClick={() => setProjectsOpen(true)}
+          >Projects</button>
           <button className="orb orb-sm orb-aqua" type="button" onClick={() => void handleShare()}>Share</button>
           <select
             className="export-format jelly-select"
@@ -1505,6 +1586,19 @@ export function App() {
             {isUpdating ? 'Saving...' : 'Save and reload'}
           </button>
         </div>
+      )}
+      {projectsOpen && (
+        <ProjectsDialog
+          document={document}
+          onClose={() => setProjectsOpen(false)}
+          onRename={renameProject}
+          onNewProject={startNewProject}
+          onOpenProject={openProject}
+          onDuplicateProject={duplicateProject}
+          onDeleteProject={deleteProject}
+          onSaveFile={saveProjectFile}
+          onOpenFile={openProjectFile}
+        />
       )}
     </div>
   );

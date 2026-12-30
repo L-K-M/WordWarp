@@ -3,7 +3,10 @@ import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createDefaultDocument } from '../model/defaults';
-import { loadActiveDocument, resetDatabaseForTests, saveDocument } from './database';
+import {
+  deleteSavedProject, listSavedProjects, loadActiveDocument, loadSavedProject,
+  resetDatabaseForTests, saveDocument, setActiveProject,
+} from './database';
 
 afterEach(async () => {
   await resetDatabaseForTests();
@@ -160,5 +163,81 @@ describe('document persistence', () => {
       await resetDatabaseForTests();
       vi.unstubAllGlobals();
     }
+  });
+
+  it('lists saved projects newest first and keeps damaged records deletable', async () => {
+    const older = createDefaultDocument({
+      documentId: 'older-project',
+      elementId: 'older-element',
+      fillId: 'older-fill',
+      now: '2026-01-02T03:04:05.000Z',
+    });
+    older.name = 'Older warp';
+    await saveDocument(older);
+    const newer = createDefaultDocument({
+      documentId: 'newer-project',
+      elementId: 'newer-element',
+      fillId: 'newer-fill',
+      now: '2026-01-03T03:04:05.000Z',
+    });
+    newer.name = 'Newer warp';
+    await saveDocument(newer);
+
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open('wordwarp', 1);
+      request.onerror = () => reject(request.error ?? new Error('Could not open test database'));
+      request.onsuccess = () => {
+        const db = request.result;
+        const transaction = db.transaction('documents', 'readwrite');
+        transaction.objectStore('documents').put({ id: 'damaged-project', version: 3, name: '' });
+        transaction.oncomplete = () => {
+          db.close();
+          resolve();
+        };
+        transaction.onerror = () => reject(transaction.error ?? new Error('Could not seed damaged record'));
+      };
+    });
+
+    const listed = await listSavedProjects();
+    expect(listed.map((project) => project.id)).toEqual([
+      'newer-project',
+      'older-project',
+      'damaged-project',
+    ]);
+    expect(listed[0]).toMatchObject({ name: 'Newer warp', elementCount: 1, damaged: false });
+    expect(listed[2]).toMatchObject({ damaged: true, name: 'Damaged project' });
+
+    await deleteSavedProject('damaged-project');
+    expect((await listSavedProjects()).map((project) => project.id)).toEqual([
+      'newer-project',
+      'older-project',
+    ]);
+  });
+
+  it('switches and deletes the active project without leaving a dangling pointer', async () => {
+    const first = createDefaultDocument({
+      documentId: 'first-project',
+      elementId: 'first-element',
+      fillId: 'first-fill',
+      now: '2026-01-02T03:04:05.000Z',
+    });
+    const second = createDefaultDocument({
+      documentId: 'second-project',
+      elementId: 'second-element',
+      fillId: 'second-fill',
+      now: '2026-01-03T03:04:05.000Z',
+    });
+    second.name = 'Second';
+    await saveDocument(first);
+    await saveDocument(second);
+    expect((await loadActiveDocument())?.id).toBe('second-project');
+
+    await setActiveProject('first-project');
+    expect((await loadSavedProject('first-project')).id).toBe('first-project');
+    expect((await loadActiveDocument())?.id).toBe('first-project');
+
+    await deleteSavedProject('first-project');
+    expect(await loadActiveDocument()).toBeNull();
+    expect((await listSavedProjects()).map((project) => project.id)).toEqual(['second-project']);
   });
 });

@@ -58,6 +58,85 @@ export async function saveDocument(document: WordWarpDocument, expectedModified?
   }
 }
 
+export interface SavedProjectSummary {
+  id: string;
+  name: string;
+  created: string;
+  modified: string;
+  elementCount: number;
+  damaged: boolean;
+}
+
+export async function listSavedProjects(): Promise<SavedProjectSummary[]> {
+  try {
+    const db = await database();
+    const records = await db.getAll('documents');
+    return records
+      .map((record) => summarizeProject(record))
+      .filter((summary): summary is SavedProjectSummary => summary !== null)
+      .sort((left, right) => {
+        if (left.damaged !== right.damaged) return left.damaged ? 1 : -1;
+        const leftTime = Date.parse(left.modified);
+        const rightTime = Date.parse(right.modified);
+        if (Number.isFinite(leftTime) && Number.isFinite(rightTime) && leftTime !== rightTime) {
+          return rightTime - leftTime;
+        }
+        return left.id.localeCompare(right.id);
+      });
+  } catch (error) {
+    if (!isStorageUnavailable(error)) throw error;
+    return listLocalFallbackProjects();
+  }
+}
+
+export async function loadSavedProject(id: string): Promise<WordWarpDocument> {
+  try {
+    const db = await database();
+    const record = await db.get('documents', id);
+    if (!record) throw new Error('That project no longer exists.');
+    return loadDocument(record);
+  } catch (error) {
+    if (isStorageUnavailable(error)) {
+      const local = loadLocalFallback();
+      if (local?.id === id) return local;
+      throw new Error('That project no longer exists.', { cause: error });
+    }
+    throw error;
+  }
+}
+
+export async function setActiveProject(id: string): Promise<void> {
+  try {
+    const db = await database();
+    const existing = await db.get('documents', id);
+    if (!existing) throw new Error('That project no longer exists.');
+    await db.put('settings', id, 'active-document');
+  } catch (error) {
+    if (isStorageUnavailable(error)) {
+      const local = loadLocalFallback();
+      if (local?.id === id) return;
+      throw new Error('That project no longer exists.', { cause: error });
+    }
+    throw error;
+  }
+}
+
+export async function deleteSavedProject(id: string): Promise<void> {
+  try {
+    const db = await database();
+    const transaction = db.transaction(['documents', 'settings'], 'readwrite');
+    const documents = transaction.objectStore('documents');
+    const settings = transaction.objectStore('settings');
+    await documents.delete(id);
+    if ((await settings.get('active-document')) === id) await settings.delete('active-document');
+    await transaction.done;
+    clearLocalFallbackIfMatching(id);
+  } catch (error) {
+    if (!isStorageUnavailable(error)) throw error;
+    clearLocalFallbackIfMatching(id);
+  }
+}
+
 export async function loadActiveDocument(): Promise<WordWarpDocument | null> {
   try {
     const db = await database();
@@ -146,6 +225,75 @@ function readSavedDocument(value: unknown): WordWarpDocument {
       throw new Error('This saved document was made by a newer version of WordWarp.', { cause: error });
     }
     throw new Error('The saved document is damaged and cannot be opened.', { cause: error });
+  }
+}
+
+function summarizeProject(value: unknown): SavedProjectSummary | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const rawId = typeof record.id === 'string' && record.id ? record.id : null;
+  if (!rawId) return null;
+  const rawMeta = record.meta && typeof record.meta === 'object' ? record.meta as Record<string, unknown> : {};
+  const rawModified = typeof rawMeta.modified === 'string' ? rawMeta.modified : '';
+  const rawCreated = typeof rawMeta.created === 'string' ? rawMeta.created : rawModified;
+  let document: WordWarpDocument | null = null;
+  try {
+    document = loadDocument(value);
+  } catch {
+    // The record stays listed so it can be deleted rather than disappearing without explanation.
+  }
+  if (!document) {
+    return {
+      id: rawId,
+      name: typeof record.name === 'string' && record.name.trim() ? record.name : 'Damaged project',
+      created: rawCreated,
+      modified: rawModified,
+      elementCount: Array.isArray(record.elements) ? record.elements.length : 0,
+      damaged: true,
+    };
+  }
+  return {
+    id: document.id,
+    name: document.name,
+    created: document.meta.created,
+    modified: document.meta.modified,
+    elementCount: document.elements.length,
+    damaged: false,
+  };
+}
+
+function listLocalFallbackProjects(): SavedProjectSummary[] {
+  if (typeof localStorage === 'undefined') return [];
+  let serialized: string | null;
+  try {
+    serialized = localStorage.getItem('wordwarp:document');
+  } catch {
+    return [];
+  }
+  if (!serialized) return [];
+  try {
+    const summary = summarizeProject(JSON.parse(serialized) as unknown);
+    return summary ? [summary] : [];
+  } catch {
+    return [];
+  }
+}
+
+function clearLocalFallbackIfMatching(id: string): void {
+  if (typeof localStorage === 'undefined') return;
+  let serialized: string | null;
+  try {
+    serialized = localStorage.getItem('wordwarp:document');
+  } catch {
+    return;
+  }
+  if (!serialized) return;
+  try {
+    const parsed = JSON.parse(serialized) as unknown;
+    const record = parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : null;
+    if (record?.id === id) clearLocalFallback();
+  } catch {
+    // A damaged fallback copy has no id to match; leave it to be replaced by the next save.
   }
 }
 
