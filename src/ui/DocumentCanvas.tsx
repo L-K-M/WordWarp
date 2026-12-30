@@ -37,6 +37,8 @@ interface DocumentCanvasProps {
   onTransformEnd?: () => void;
   /** Open the selected text layer for editing from a double-click or Enter on the canvas. */
   onEditText?: (id: string) => void;
+  /** What a screen reader says about the keys this canvas answers to. */
+  keyboardHelp?: string;
   interactionEnabled?: boolean;
   onRendered?: (width: number, height: number) => void;
   onRendererError?: (message: string) => void;
@@ -67,6 +69,9 @@ const HANDLE_HIT_SIZE = 24;
 /** Touch pointers need the full 44 CSS px target even though the glyph itself stays small. */
 const COARSE_HANDLE_HIT_SIZE = 44;
 
+const KEYBOARD_HELP = 'Arrow keys move the selected layer by one pixel; Shift plus arrow keys move ten. '
+  + 'Enter edits the selected text. Delete removes it. Escape deselects.';
+
 export function DocumentCanvas({
   document,
   selectedElementId,
@@ -76,6 +81,7 @@ export function DocumentCanvas({
   onTransform,
   onTransformEnd,
   onEditText,
+  keyboardHelp = KEYBOARD_HELP,
   interactionEnabled = true,
   onRendered,
   onRendererError,
@@ -393,10 +399,7 @@ export function DocumentCanvas({
       <span className="renderer-badge">{backend === 'webgl2' ? 'WEBGL2' : '2D FALLBACK'}</span>
       {error && <span className="render-error" role="alert">{error}</span>}
       {document.elements.length === 0 && <span className="empty-canvas-label">Add a text layer to begin</span>}
-      <span id="canvas-keyboard-help" className="sr-only">
-        Arrow keys move the selected layer by one pixel; Shift plus arrow keys move ten.
-        Enter edits the selected text. Delete removes it. Escape deselects.
-      </span>
+      <span id="canvas-keyboard-help" className="sr-only">{keyboardHelp}</span>
     </div>
   );
 }

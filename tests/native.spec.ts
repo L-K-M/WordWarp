@@ -82,6 +82,17 @@ test('boots the complete native preset catalog with no web controls, network dep
   expect(await events(page, 'error')).toEqual([]);
 });
 
+test('describes the canvas keys to screen readers without covering the artwork', async ({ page }) => {
+  await launch(page, 'android');
+  await rendered(page);
+  const help = page.locator('#canvas-keyboard-help');
+  // The native canvas answers to the arrow keys only; the hosts have their own Delete and text field.
+  await expect(help).toHaveText('Arrow keys move the selected layer by one pixel; Shift plus arrow keys move ten.');
+  const box = (await help.boundingBox())!;
+  expect(box.width).toBeLessThanOrEqual(1);
+  expect(box.height).toBeLessThanOrEqual(1);
+});
+
 test('round-trips native text safely, preserves it when picking a preset, and supports undo and redo', async ({ page }) => {
   await launch(page);
   const original = await currentState(page);
