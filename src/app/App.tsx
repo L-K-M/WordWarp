@@ -1244,6 +1244,13 @@ export function App() {
         {/* The document's own actions share the first narrow row beside the history buttons.
             Projects and file actions belong in this group too, not in the export cluster. */}
         <div className="document-actions">
+          <button
+            className="orb orb-sm orb-grape projects-button"
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={projectsOpen}
+            onClick={() => setProjectsOpen(true)}
+          >Projects</button>
           <button className="share-button orb orb-sm orb-aqua" type="button" onClick={() => void handleShare()}>Share</button>
         </div>
 
@@ -1263,13 +1270,6 @@ export function App() {
             aria-expanded={rightPanelOpen}
             aria-controls="inspector-panel"
           >Inspect</button>
-          <button
-            className="orb orb-sm orb-grape projects-button"
-            type="button"
-            aria-haspopup="dialog"
-            aria-expanded={projectsOpen}
-            onClick={() => setProjectsOpen(true)}
-          >Projects</button>
           <select
             className="export-format jelly-select"
             aria-label="Export format"
