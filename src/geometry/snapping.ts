@@ -63,8 +63,13 @@ export function snapMove(
     xTargets.push(other.x, other.x + other.width / 2, other.x + other.width);
     yTargets.push(other.y, other.y + other.height / 2, other.y + other.height);
   }
-  const snapX = closestSnap(xLines, xTargets, threshold);
-  const snapY = closestSnap(yLines, yTargets, threshold);
+  // Guides are drawn across the artboard and the overlay is not clipped, so a line outside the
+  // canvas would draw a stray guide beside it. Only align with target lines inside 0..width and
+  // 0..height.
+  const xInCanvas = xTargets.filter((value) => value >= 0 && value <= canvasWidth);
+  const yInCanvas = yTargets.filter((value) => value >= 0 && value <= canvasHeight);
+  const snapX = closestSnap(xLines, xInCanvas, threshold);
+  const snapY = closestSnap(yLines, yInCanvas, threshold);
   return {
     delta: [
       delta[0] + (snapX?.offset ?? 0),
