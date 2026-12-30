@@ -156,6 +156,16 @@ test('coalesces rapid Android edits to the latest preview and exports a determin
   expect(await events(page, 'error')).toEqual([]);
 });
 
+test('names every export after the artwork, in any script', async ({ page }) => {
+  await launch(page);
+  await dispatch(page, { type: 'setText', text: 'Café 日本' });
+  await rendered(page);
+  expect((await exportPng(page, 'named')).filename).toBe('Café-日本.png');
+  await dispatch(page, { type: 'export', id: 'named-gif', format: 'gif', scale: 1, fps: 4 });
+  await expect.poll(async () => (await events(page, 'export')).find((event) => event.id === 'named-gif')?.filename)
+    .toBe('Café-日本.gif');
+});
+
 test('captures the document at export request time even when another edit arrives immediately', async ({ page }) => {
   await launch(page);
   await dispatch(page, { type: 'setText', text: 'Snapshot' });
