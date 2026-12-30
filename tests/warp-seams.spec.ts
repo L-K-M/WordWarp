@@ -68,6 +68,9 @@ function warpedFillFragment(alpha = 1): string {
   const document = createDefaultDocument({ now: '2020-01-01T00:00:00.000Z', documentId: 'warp-seam-test' });
   const element = document.elements[0] as TextElement;
   element.text = 'SEAM';
+  // A bundled face keeps the glyph edges identical on every CI machine; Arial Black is a local
+  // system font and Linux falls back to a different face with more edge pixels.
+  element.font = { family: 'Bungee', source: 'bundled', weight: 400, italic: false };
   element.layout.size = 160;
   element.transform = { ...element.transform, rotation: 0, skewX: 0 };
   element.warp = { ...element.warp, kind: 'preset', preset: 'textArchUp', bend: 0.8, adj: [0.6, 0.5] };
@@ -147,7 +150,9 @@ test('a translucent warped fill keeps one uniform alpha instead of a lattice', a
 
   expect(visible).toBeGreaterThan(5000);
   expect(uniform).toBeGreaterThan(5000);
-  // A handful of edge pixels can pick up sub-pixel rounding from the repeated copies; the
-  // lattice raised tens of per cent of the glyph above the source alpha.
-  expect(tooOpaque / visible).toBeLessThan(0.002);
+  // With the bundled Bungee face, origin/main put 20.4% of visible pixels (7815 of 38290) above
+  // the 35% fill alpha, peaking at 235; this renderer has none (0 of 38355, max 89). Leave room
+  // for rasteriser rounding on other machines while staying far below the lattice's tens of per
+  // cent.
+  expect(tooOpaque / visible).toBeLessThan(0.02);
 });
