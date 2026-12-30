@@ -30,8 +30,11 @@ import {
 import { downloadProjectFile, readProjectFile } from '../persistence/project-file';
 import { applyPresetToElement, BUILT_IN_PRESETS } from '../presets/library';
 import { previewTextFor } from '../presets/preview-text';
+import {
+  filterPresetLibrary, pickSurprisePreset, readFavouriteIds, toggleFavouriteId, writeFavouriteIds,
+} from '../presets/discovery';
 import { PRESET_CATEGORY_TABS } from '../presets/types';
-import type { Preset, PresetCategory } from '../presets/types';
+import type { Preset, PresetFilter } from '../presets/types';
 import { buildShareUrl, decodeShareFragment } from '../share/url';
 import { subscribeToServiceWorkerUpdate, type ServiceWorkerUpdate } from '../service-worker-update';
 import { documentStore, useDocumentStore } from '../state/document-store';
@@ -49,6 +52,7 @@ import { measureCanvasViewport, clampViewportPan } from '../ui/canvas-viewport';
 import { useKeyboardShortcuts } from './useKeyboardShortcuts';
 
 const presetCategories = PRESET_CATEGORY_TABS;
+const BUILT_IN_PRESET_IDS = new Set(BUILT_IN_PRESETS.map((preset) => preset.id));
 
 /** The side of the square viewBox a stamp's menu icon is drawn into. */
 const STAMP_ICON_BOX = 40;
@@ -103,7 +107,8 @@ export function App() {
   const [stampMenuOpen, setStampMenuOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [presetQuery, setPresetQuery] = useState('');
-  const [presetCategory, setPresetCategory] = useState<PresetCategory | 'all'>('all');
+  const [presetCategory, setPresetCategory] = useState<PresetFilter>('all');
+  const [favouriteIds, setFavouriteIds] = useState<string[]>(() => readFavouriteIds(BUILT_IN_PRESET_IDS));
   const [exportFormat, setExportFormat] = useState<ExportFormat>('png');
   const [exportScale, setExportScale] = useState(2);
   const [exportProgress, setExportProgress] = useState(0);
@@ -126,6 +131,8 @@ export function App() {
   const animationTimeRef = useRef(0);
   const exportAbortRef = useRef<AbortController | null>(null);
   const gestureStartRef = useRef<{ elementId: string; base: Transform; evaluated: Transform } | null>(null);
+  // A fresh document already wears Chrome Classic, so the first surprise should move away from it.
+  const lastPresetIdRef = useRef<string | null>('chrome-classic');
   const autosaveRef = useRef<AutosaveController | null>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -842,7 +849,27 @@ export function App() {
     }
     const elementId = target?.id ?? created?.id;
     if (elementId && elementId !== selectedElementId) selectElement(elementId);
+    lastPresetIdRef.current = preset.id;
     return true;
+  };
+
+  const surpriseMe = () => {
+    const preset = pickSurprisePreset(BUILT_IN_PRESETS, lastPresetIdRef.current);
+    // applyPreset says itself why a style could not be applied.
+    if (preset && applyPreset(preset)) {
+      pushToast(`Surprise: ${preset.name}. Undo goes back to your last look.`, 'success');
+    }
+  };
+
+  const toggleFavourite = (presetId: string) => {
+    const next = toggleFavouriteId(favouriteIds, presetId);
+    setFavouriteIds(next);
+    writeFavouriteIds(next);
+  };
+
+  const clearPresetFilters = () => {
+    setPresetQuery('');
+    setPresetCategory('all');
   };
 
   /**
@@ -895,12 +922,10 @@ export function App() {
       </section>
   );
 
-  const visiblePresets = BUILT_IN_PRESETS.filter((preset) => {
-    const categoryMatches = presetCategory === 'all' || preset.category === presetCategory;
-    const query = presetQuery.trim().toLocaleLowerCase();
-    const queryMatches = !query || `${preset.name} ${preset.tags.join(' ')}`.toLocaleLowerCase().includes(query);
-    return categoryMatches && queryMatches;
-  });
+  const visiblePresets = useMemo(
+    () => filterPresetLibrary(BUILT_IN_PRESETS, presetCategory, presetQuery, new Set(favouriteIds)),
+    [favouriteIds, presetCategory, presetQuery],
+  );
 
   const toggleEffect = (effectId: string) => {
     if (!selectedElement) return;
@@ -1396,7 +1421,17 @@ export function App() {
         <aside id="preset-panel" className="preset-panel" aria-label="Preset library">
           <div className="panel-heading">
             <span>STYLE RACK</span>
-            <span className="count">{String(visiblePresets.length).padStart(2, '0')}</span>
+            <span className="panel-heading-tools">
+              <button
+                className="orb orb-xs orb-sun surprise-button"
+                type="button"
+                onClick={surpriseMe}
+                title="Apply a random finished style. Undo brings the last look back."
+              >
+                <span aria-hidden="true">✦</span> Surprise me
+              </button>
+              <span className="count">{String(visiblePresets.length).padStart(2, '0')}</span>
+            </span>
           </div>
           <label className="search-field jelly-field-wrap">
             <span className="sr-only">Search presets</span>
@@ -1443,30 +1478,44 @@ export function App() {
             </span>
           </div>
           <div className="preset-grid">
-            {visiblePresets.map((preset) => (
-              <button
-                className="preset-card"
-                key={preset.name}
-                type="button"
-                onClick={() => applyPreset(preset)}
-              >
-                <PresetPreview key={preset.id} preset={preset} swatch={swatchGradient(preset.preview)} previewText={previewText} />
-                <span className="preset-meta">
-                  <strong>{preset.name}</strong>
-                  <small>{preset.category.toUpperCase()}{preset.animated ? ' / MOTION' : ''}</small>
-                </span>
-              </button>
-            ))}
+            {visiblePresets.map((preset) => {
+              const favourite = favouriteIds.includes(preset.id);
+              return (
+                <div className="preset-tile" key={preset.id}>
+                  <button
+                    className="preset-card"
+                    type="button"
+                    onClick={() => applyPreset(preset)}
+                  >
+                    <PresetPreview preset={preset} swatch={swatchGradient(preset.preview)} previewText={previewText} />
+                    <span className="preset-meta">
+                      <strong id={`preset-name-${preset.id}`}>{preset.name}</strong>
+                      <small>{preset.category.toUpperCase()}{preset.animated ? ' / MOTION' : ''}</small>
+                    </span>
+                  </button>
+                  <button
+                    className="preset-favourite"
+                    type="button"
+                    aria-pressed={favourite}
+                    aria-label={`Favourite: ${preset.name}`}
+                    title={favourite
+                      ? `Remove ${preset.name} from favourites`
+                      : `Add ${preset.name} to favourites`}
+                    onClick={() => toggleFavourite(preset.id)}
+                  >
+                    <span className="favourite-heart" aria-hidden="true">{favourite ? '♥' : '♡'}</span>
+                  </button>
+                </div>
+              );
+            })}
           </div>
           {visiblePresets.length === 0 && (
             <div className="foundation-note preset-empty">
-              <p>No styles match these filters.</p>
-              <button
-                className="orb orb-xs orb-aqua"
-                type="button"
-                onClick={() => { setPresetQuery(''); setPresetCategory('all'); }}
-              >
-                Clear filters
+              {presetCategory === 'favourites' && !presetQuery.trim() ? (
+                <p>No favourites yet. Tap the heart on a style to keep it here.</p>
+              ) : <p>No styles match these filters.</p>}
+              <button className="orb orb-xs orb-aqua" type="button" onClick={clearPresetFilters}>
+                {presetCategory === 'favourites' && !presetQuery.trim() ? 'Show all styles' : 'Clear filters'}
               </button>
             </div>
           )}

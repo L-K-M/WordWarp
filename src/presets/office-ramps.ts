@@ -33,8 +33,12 @@ export const OFFICE_RAMPS: Record<string, readonly string[]> = {
 };
 
 export function officeRampColors(id: string): Rgba[] | null {
-  const ramp = OFFICE_RAMPS[id.toLowerCase()];
-  return ramp ? ramp.map(hexToRgba) : null;
+  const key = id.toLowerCase();
+  // Reports and shared documents can carry any ramp id string. Guard against inherited
+  // Object.prototype names such as "constructor" or "__proto__" returning a function instead
+  // of a palette and crashing the renderer.
+  if (!Object.hasOwn(OFFICE_RAMPS, key)) return null;
+  return OFFICE_RAMPS[key]!.map(hexToRgba);
 }
 
 function expandRamp(colors: string[]): string[] {

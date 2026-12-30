@@ -72,7 +72,7 @@ test('edits text, applies a preset, and exports transparent PNG', async ({ page 
 
   const content = page.getByLabel('Content');
   await content.fill('Chrome test');
-  await page.getByRole('button', { name: 'Gold Bar' }).click();
+  await page.locator('.preset-card', { hasText: 'Gold Bar' }).click();
   await expect(page.locator('canvas')).toBeVisible();
   await expect(page.locator('.layer-main').filter({ hasText: 'Chrome test' })).toBeVisible();
 
@@ -589,7 +589,7 @@ test('exports APNG and GIF through the animation worker', async ({ page }, testI
   await page.goto('./');
   await page.getByLabel('Content').fill('A');
   await page.getByRole('spinbutton', { name: 'Size' }).fill('48');
-  await page.getByRole('button', { name: 'Glitter Text' }).click();
+  await page.locator('.preset-card', { hasText: 'Glitter Text' }).click();
 
   await page.getByLabel('Export format').selectOption('apng');
   let downloadPromise = page.waitForEvent('download');
@@ -888,14 +888,14 @@ test('stops playback when the last animation track goes away', async ({ page }, 
   await page.goto('./');
 
   const play = page.locator('.zoom-strip button[aria-pressed]').first();
-  await page.getByRole('button', { name: 'Glitter Text' }).click();
+  await page.locator('.preset-card', { hasText: 'Glitter Text' }).click();
   await expect(play).toBeEnabled();
   await play.click();
   await expect(play).toHaveAttribute('aria-pressed', 'true');
 
   // Swapping to a preset with no tracks disables the button. If playback is not stopped with it,
   // the loop keeps ticking behind a control the user can no longer reach to stop it.
-  await page.getByRole('button', { name: 'Chrome Classic' }).click();
+  await page.locator('.preset-card', { hasText: 'Chrome Classic' }).click();
   await expect(play).toBeDisabled();
   await expect(play).toHaveAttribute('aria-pressed', 'false');
 });

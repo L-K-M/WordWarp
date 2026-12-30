@@ -630,6 +630,20 @@ button:disabled {
   text-shadow: 0 2px 0 rgb(0 0 0 / 30%);
 }
 
+.panel-heading-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.surprise-button {
+  min-width: 0;
+  gap: 5px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
 .panel-heading .count {
   display: grid;
   min-width: 40px;
@@ -753,11 +767,67 @@ button:disabled {
   min-width: 54px;
 }
 
+.preset-tile {
+  --favourite-size: 36px;
+  position: relative;
+  min-width: 0;
+}
+
 .preset-card {
+  display: block;
+  width: 100%;
   min-width: 0;
   padding: 0;
   text-align: left;
   background: transparent;
+}
+
+/* The heart is a sibling of the apply button because buttons cannot nest. It sits at the end of
+   the title block without adding height, and the meta text reserves its column so long names
+   ellipsis before the heart rather than running under it. */
+.preset-favourite {
+  position: absolute;
+  right: 0;
+  bottom: -7px;
+  display: grid;
+  width: var(--favourite-size);
+  height: var(--favourite-size);
+  padding: 0;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--mint);
+  background: transparent;
+  transition: color 120ms ease, background 120ms ease;
+}
+
+.favourite-heart {
+  display: inline-grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.preset-favourite:hover:not(:disabled),
+.preset-favourite:focus-visible {
+  color: #fff;
+  background: rgb(11 86 94 / 70%);
+}
+
+.preset-favourite[aria-pressed="true"] {
+  color: #ff5fb0;
+  background: rgb(255 95 176 / 12%);
+}
+
+.rack-empty {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+
+.rack-empty p {
+  margin: 0;
 }
 
 .preset-preview {
@@ -812,6 +882,11 @@ button:disabled {
 .preset-meta {
   display: block;
   padding: 9px 3px 4px;
+}
+
+/* The category line reserves the heart's column; the name above it keeps the full card width. */
+.preset-meta small {
+  padding-right: calc(var(--favourite-size) + 4px);
 }
 
 .preset-meta strong,
@@ -2582,6 +2657,15 @@ button.project-open:disabled {
     bottom: var(--layers-height);
   }
 
+  .preset-panel .panel-heading {
+    padding: 0 14px;
+    font-size: 17px;
+  }
+
+  .preset-panel .panel-heading .count {
+    display: none;
+  }
+
   .canvas-status {
     display: none;
   }
@@ -2878,6 +2962,14 @@ button.project-open:disabled {
 
   .metadata-section summary {
     padding-block: 10px;
+  }
+
+  .preset-tile {
+    --favourite-size: 44px;
+  }
+
+  .preset-favourite {
+    bottom: -11px;
   }
 
   .effect-color-controls input[type="color"] {
