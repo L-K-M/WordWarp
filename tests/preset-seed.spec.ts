@@ -4,9 +4,10 @@ import { expect, test, type Page } from '@playwright/test';
 import { decode } from 'fast-png';
 
 import { createDefaultDocument } from '../src/model/defaults';
+import { duplicateElement } from '../src/model/duplicate';
 import { BUILT_IN_PRESETS, applyPresetToElement } from '../src/presets/library';
 import { encodeShareFragment } from '../src/share/url';
-import type { TextElement } from '../src/model/types';
+import type { Element, TextElement } from '../src/model/types';
 
 const testGlobals = globalThis as unknown as { __APP_VERSION__?: string };
 testGlobals.__APP_VERSION__ ??= '0.0.0-test';
@@ -51,6 +52,46 @@ test('applying the same preset twice produces the same texture', async ({ page }
       || first.data[offset + 2] !== second.data[offset + 2]
       || first.data[offset + 3] !== second.data[offset + 3]
     ) differing += 1;
+  }
+  expect(differing).toBe(0);
+});
+
+function legacyTextureDocument(element: Element): string {
+  const document = createDefaultDocument({ now: '2020-01-01T00:00:00.000Z', documentId: 'legacy-copy' });
+  document.elements = [element];
+  return encodeShareFragment(document);
+}
+
+function legacyElement(): TextElement {
+  const document = createDefaultDocument({ now: '2020-01-01T00:00:00.000Z', documentId: 'legacy-source' });
+  const element = document.elements[0] as TextElement;
+  element.text = 'SEED';
+  element.layout.size = 150;
+  const preset = BUILT_IN_PRESETS.find((candidate) => candidate.id === 'cross-polar-crystal');
+  if (!preset) throw new Error('Missing preset');
+  applyPresetToElement(element, preset);
+  for (const effect of element.effects) {
+    if (effect.kind === 'textureOverlay') delete effect.seed;
+  }
+  return element;
+}
+
+test('duplicating a legacy layer keeps its grain pattern', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  const original = legacyElement();
+  const copy = duplicateElement(original);
+  copy.transform.x = original.transform.x;
+  copy.transform.y = original.transform.y;
+  const before = await exportPixels(page, legacyTextureDocument(original));
+  const after = await exportPixels(page, legacyTextureDocument(copy));
+  expect(after.width).toBe(before.width);
+  expect(after.height).toBe(before.height);
+  let differing = 0;
+  for (let offset = 0; offset < before.data.length; offset += 4) {
+    if (before.data[offset] !== after.data[offset]
+      || before.data[offset + 1] !== after.data[offset + 1]
+      || before.data[offset + 2] !== after.data[offset + 2]
+      || before.data[offset + 3] !== after.data[offset + 3]) differing += 1;
   }
   expect(differing).toBe(0);
 });

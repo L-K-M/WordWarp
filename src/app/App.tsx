@@ -9,8 +9,8 @@ import { downloadAnimation, exportAnimation, isExportCancelled } from '../export
 import { exportErrorMessage } from '../export/errors';
 import { downloadPng, exportPng } from '../export/png';
 import { clampZoom, wheelPixels, wheelZoomFactor, zoomAroundPoint, type ViewportPan } from '../geometry/viewport';
+import { duplicateElement } from '../model/duplicate';
 import { createDefaultDocument, createDefaultTextElement, createStampElement, STAMP_LABELS } from '../model/defaults';
-import { createId } from '../lib/id';
 import {
   STAMP_GROUPS, STAMP_IDS, STAMP_IDS_BY_GROUP,
   type AnimationTrack, type Effect, type Gradient, type Paint, type Point, type Rgba, type ShapeElement, type StampId,
@@ -505,13 +505,7 @@ export function App() {
   const duplicateSelected = () => {
     const source = document.elements.find((element) => element.id === selectedElementId);
     if (!source || source.locked) return;
-    const copy = structuredClone(source);
-    copy.id = createId();
-    copy.name = `${source.name} copy`;
-    copy.transform.x += 24;
-    copy.transform.y += 24;
-    copy.effects = copy.effects.map((effect) => ({ ...effect, id: createId() }));
-    copy.animations = copy.animations.map((track) => ({ ...track, id: createId() }));
+    const copy = duplicateElement(source);
     updateDocument('Duplicate element', (draft) => {
       const index = draft.elements.findIndex((element) => element.id === source.id);
       draft.elements.splice(index < 0 ? draft.elements.length : index + 1, 0, copy);
