@@ -9,6 +9,7 @@ import { downloadAnimation, exportAnimation, isExportCancelled } from '../export
 import { exportErrorMessage } from '../export/errors';
 import { downloadPng, exportPng } from '../export/png';
 import { clampZoom, wheelPixels, wheelZoomFactor, zoomAroundPoint, type ViewportPan } from '../geometry/viewport';
+import { createId } from '../lib/id';
 import { duplicateElement } from '../model/duplicate';
 import { createDefaultDocument, createDefaultTextElement, createStampElement, STAMP_LABELS } from '../model/defaults';
 import {
