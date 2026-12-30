@@ -2828,6 +2828,26 @@ button.project-open:disabled {
   }
 }
 
+/* On the narrowest phones both header rows are full once Projects and Copy have joined them,
+   so the lockup and the paddings give way before two buttons can touch. */
+@media (max-width: 340px) {
+  .brand-logo {
+    height: 26px;
+  }
+
+  .topbar-actions {
+    gap: 2px;
+  }
+
+  .topbar-actions .orb-sm {
+    padding: 0 6px;
+  }
+
+  .topbar-actions .export-format {
+    width: 44px;
+  }
+}
+
 /* A phone in landscape has little height to spare: keep the same mobile header, but let the page
    scroll so the canvas keeps a usable minimum height instead of collapsing. */
 @media (max-width: 740px) and (max-height: 520px) {
