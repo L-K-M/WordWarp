@@ -133,8 +133,20 @@ export const useEditorStore = create<EditorState>((set) => ({
   setZoom: (zoom) => set({ zoom: clampZoom(zoom) }),
   setZoomPan: (zoom, pan) => set({ zoom: clampZoom(zoom), pan }),
   setPan: (x, y) => set({ pan: { x: Number.isFinite(x) ? x : 0, y: Number.isFinite(y) ? y : 0 } }),
-  toggleLeftPanel: () => set((state) => ({ leftPanelOpen: !state.leftPanelOpen })),
-  toggleRightPanel: () => set((state) => ({ rightPanelOpen: !state.rightPanelOpen })),
+  toggleLeftPanel: () => set((state) => {
+    const leftPanelOpen = !state.leftPanelOpen;
+    return {
+      leftPanelOpen,
+      rightPanelOpen: leftPanelOpen && state.viewportMode !== 'desktop' ? false : state.rightPanelOpen,
+    };
+  }),
+  toggleRightPanel: () => set((state) => {
+    const rightPanelOpen = !state.rightPanelOpen;
+    return {
+      rightPanelOpen,
+      leftPanelOpen: rightPanelOpen && state.viewportMode !== 'desktop' ? false : state.leftPanelOpen,
+    };
+  }),
   syncPanelsForViewport: (width) => set((state) => {
     const nextMode = viewportMode(width);
     if (nextMode === state.viewportMode) return state;

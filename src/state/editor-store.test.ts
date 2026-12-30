@@ -16,10 +16,41 @@ import {
 
 const initialRackWidth = useEditorStore.getState().rackWidth;
 const initialPresetSizeStep = useEditorStore.getState().presetSizeStep;
+const initialPanels = {
+  leftPanelOpen: useEditorStore.getState().leftPanelOpen,
+  rightPanelOpen: useEditorStore.getState().rightPanelOpen,
+  viewportMode: useEditorStore.getState().viewportMode,
+};
 
 afterEach(() => {
-  useEditorStore.setState({ rackWidth: initialRackWidth, presetSizeStep: initialPresetSizeStep });
+  useEditorStore.setState({
+    rackWidth: initialRackWidth,
+    presetSizeStep: initialPresetSizeStep,
+    ...initialPanels,
+  });
   vi.unstubAllGlobals();
+});
+
+describe('panel sheets', () => {
+  it('keeps phone sheets mutually exclusive', () => {
+    useEditorStore.setState({ viewportMode: 'mobile', leftPanelOpen: false, rightPanelOpen: true });
+
+    useEditorStore.getState().toggleLeftPanel();
+    expect(useEditorStore.getState().leftPanelOpen).toBe(true);
+    expect(useEditorStore.getState().rightPanelOpen).toBe(false);
+
+    useEditorStore.getState().toggleRightPanel();
+    expect(useEditorStore.getState().rightPanelOpen).toBe(true);
+    expect(useEditorStore.getState().leftPanelOpen).toBe(false);
+  });
+
+  it('lets the desktop layout keep both panels open', () => {
+    useEditorStore.setState({ viewportMode: 'desktop', leftPanelOpen: false, rightPanelOpen: true });
+
+    useEditorStore.getState().toggleLeftPanel();
+    expect(useEditorStore.getState().leftPanelOpen).toBe(true);
+    expect(useEditorStore.getState().rightPanelOpen).toBe(true);
+  });
 });
 
 describe('rack width', () => {
