@@ -38,6 +38,16 @@ export function drawWarpedSurface(
   const bleed = clipBleed(context);
   const columns = warp.kind === 'mesh' ? Math.max(8, (warp.mesh?.cols ?? 4) * 4) : 24;
   const rows = warp.kind === 'mesh' ? Math.max(6, (warp.mesh?.rows ?? 3) * 4) : 12;
+  // Each grid corner is shared by up to four quads; map it once instead of recomputing the warp
+  // for every quad that touches it.
+  const stride = columns + 1;
+  const grid: Point[] = [];
+  for (let row = 0; row <= rows; row += 1) {
+    const v = row / rows;
+    for (let column = 0; column <= columns; column += 1) {
+      grid[row * stride + column] = toLocal(mapWarpPoint(column / columns, v, warp), bounds);
+    }
+  }
   for (let row = 0; row < rows; row += 1) {
     for (let column = 0; column < columns; column += 1) {
       const u0 = column / columns;
@@ -48,10 +58,10 @@ export function drawWarpedSurface(
       const sourceTopRight: Point = [u1 * source.width, v0 * source.height];
       const sourceBottomRight: Point = [u1 * source.width, v1 * source.height];
       const sourceBottomLeft: Point = [u0 * source.width, v1 * source.height];
-      const topLeft = toLocal(mapWarpPoint(u0, v0, warp), bounds);
-      const topRight = toLocal(mapWarpPoint(u1, v0, warp), bounds);
-      const bottomRight = toLocal(mapWarpPoint(u1, v1, warp), bounds);
-      const bottomLeft = toLocal(mapWarpPoint(u0, v1, warp), bounds);
+      const topLeft = grid[row * stride + column]!;
+      const topRight = grid[row * stride + column + 1]!;
+      const bottomRight = grid[(row + 1) * stride + column + 1]!;
+      const bottomLeft = grid[(row + 1) * stride + column]!;
       drawImageTriangle(context, source, [sourceTopLeft, sourceTopRight, sourceBottomRight], [topLeft, topRight, bottomRight], bleed);
       drawImageTriangle(context, source, [sourceTopLeft, sourceBottomRight, sourceBottomLeft], [topLeft, bottomRight, bottomLeft], bleed);
     }

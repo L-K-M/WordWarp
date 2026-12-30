@@ -9,6 +9,7 @@ import {
 import { createRoot } from 'react-dom/client';
 import { evaluateDocumentAtTime } from '../animation/evaluate';
 import type { Transform, WordWarpDocument } from '../model/types';
+import type { PreviewMode } from '../render/preview';
 import { ensureFontsForDocument, missingBundledFonts } from '../text/fonts';
 import { DocumentCanvas, type GestureKind } from '../ui/DocumentCanvas';
 import { postToHost, type NativeView } from './protocol';
@@ -17,6 +18,7 @@ interface CanvasState {
   document: WordWarpDocument;
   selectedElementId: string | null;
   revision: number;
+  previewMode: PreviewMode;
   view: NativeView;
 }
 interface CanvasActions {
@@ -188,7 +190,7 @@ function NativeCanvas({
       cancelled = true;
     };
     // View changes need not reload fonts or rebuild the source document.
-  }, [state.document, state.revision, state.selectedElementId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [state.document, state.revision, state.selectedElementId, state.previewMode]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!state.view.playing) return;
     let frame = 0;
@@ -346,6 +348,7 @@ function NativeCanvas({
         >
           <DocumentCanvas
             document={evaluated}
+            previewMode={time === 0 && !state.view.playing ? prepared.previewMode : 'full'}
             selectedElementId={state.selectedElementId}
             interactionEnabled={
               state.view.tool === 'select' &&
