@@ -9,7 +9,7 @@ import { PIXELATE_DEFAULT_SIZE, renderEffectStack, textureOverlayReach } from '.
 import { shapeOutline } from '../../geometry/stamps';
 import { createCanvasSurface, get2dContext, type CanvasSurface } from '../surface';
 import { createPaintStyle } from './paint';
-import { drawWarpedSurface, getWarpedBounds } from './warp';
+import { drawWarpedSurface, getWarpedInkBounds } from './warp';
 
 export interface Render2dOptions {
   scale?: number;
@@ -72,7 +72,7 @@ export function renderDocument2d(
 
 export function measureTextElement(context: TextContext, element: TextElement): Bounds {
   const layout = layoutText(context, element);
-  const warpedBounds = getWarpedBounds(layout.bounds, element.warp);
+  const warpedBounds = getWarpedInkBounds(layout.bounds, layout.inkBounds, element.warp);
   return transformBounds(warpedBounds, elementMatrix(element.transform, layout.bounds));
 }
 
@@ -87,7 +87,7 @@ function drawTextElement(
 ): void {
   const layout = layoutText(context, element);
   const matrix = elementMatrix(element.transform, layout.bounds);
-  const warpedBounds = getWarpedBounds(layout.bounds, element.warp);
+  const warpedBounds = getWarpedInkBounds(layout.bounds, layout.inkBounds, element.warp);
   const transformedBounds = transformBounds(warpedBounds, matrix);
   const reach = effectStackReach(transformedBounds, element.effects, effectViewport);
   const fullRenderBounds = roundOutBounds(expandBounds(transformedBounds, reach));
@@ -102,36 +102,81 @@ function drawTextElement(
   // handle is enlarged by the matrix below, and rasterising it at logical size would hand that
   // matrix a bitmap with too few pixels in it. `sourceRasterScale` floors the result at 1, so an
   // element scaled *down* still rasterises at logical size rather than losing detail early.
-  const sourceScale = sourceRasterScale(layout.bounds, scale * matrixMagnification(matrix));
-  const sourceWidth = Math.max(1, Math.ceil(layout.bounds.width * sourceScale));
-  const sourceHeight = Math.max(1, Math.ceil(layout.bounds.height * sourceScale));
-  const source = createCanvasSurface(sourceWidth, sourceHeight);
-  const sourceContext = get2dContext(source);
-  sourceContext.setTransform(
-    sourceWidth / layout.bounds.width,
-    0,
-    0,
-    sourceHeight / layout.bounds.height,
-    (-layout.bounds.x * sourceWidth) / layout.bounds.width,
-    (-layout.bounds.y * sourceHeight) / layout.bounds.height,
-  );
-  configureLayoutContext(sourceContext, layout);
+  //
+  // The surface covers `inkBounds` (the legacy box unioned with measured glyph overhang) while
+  // keeping the legacy box's exact pixel grid. Old documents whose ink already fits in their
+  // box get the same bitmap and the same pixels; a glyph cut before simply gains the extra ink
+  // on integer-offset pixels beside it.
+  const sourceScale = sourceRasterScale(layout.inkBounds, scale * matrixMagnification(matrix));
+  const legacySourceWidth = Math.max(1, Math.ceil(layout.bounds.width * sourceScale));
+  const legacySourceHeight = Math.max(1, Math.ceil(layout.bounds.height * sourceScale));
+  const pixelScaleX = legacySourceWidth / layout.bounds.width;
+  const pixelScaleY = legacySourceHeight / layout.bounds.height;
+  const leftNeed = Math.max(0, layout.bounds.x - layout.inkBounds.x);
+  const rightNeed = Math.max(0, layout.inkBounds.x + layout.inkBounds.width - (layout.bounds.x + layout.bounds.width));
+  const topNeed = Math.max(0, layout.bounds.y - layout.inkBounds.y);
+  const bottomNeed = Math.max(0, layout.inkBounds.y + layout.inkBounds.height - (layout.bounds.y + layout.bounds.height));
+  const offsetX = Math.ceil(leftNeed * pixelScaleX);
+  const offsetY = Math.ceil(topNeed * pixelScaleY);
+  const extraRight = Math.ceil(rightNeed * pixelScaleX);
+  const extraBottom = Math.ceil(bottomNeed * pixelScaleY);
+  const sourceWidth = legacySourceWidth + offsetX + extraRight;
+  const sourceHeight = legacySourceHeight + offsetY + extraBottom;
+  const sourceBounds: Bounds = {
+    x: layout.bounds.x - offsetX / pixelScaleX,
+    y: layout.bounds.y - offsetY / pixelScaleY,
+    width: sourceWidth / pixelScaleX,
+    height: sourceHeight / pixelScaleY,
+  };
   const fills = element.effects.filter(
     (effect): effect is FillEffect => effect.enabled && effect.kind === 'fill',
   );
-
-  if (fills.length === 0) {
-    sourceContext.globalAlpha = 1;
-    sourceContext.globalCompositeOperation = 'source-over';
-    sourceContext.fillStyle = '#ffffff';
-    drawLines(sourceContext, layout);
-  } else {
-    for (const fill of fills) {
-      sourceContext.globalAlpha = fill.opacity;
-      sourceContext.globalCompositeOperation = mapBlendMode(fill.blendMode);
-      sourceContext.fillStyle = createPaintStyle(sourceContext, fill.paint, layout.bounds);
-      drawLines(sourceContext, layout);
+  const paintSurface = (
+    surface: CanvasSurface,
+    scaleX: number,
+    scaleY: number,
+    offsetLeft: number,
+    offsetTop: number,
+  ) => {
+    const surfaceContext = get2dContext(surface);
+    surfaceContext.setTransform(scaleX, 0, 0, scaleY, offsetLeft, offsetTop);
+    configureLayoutContext(surfaceContext, layout);
+    if (fills.length === 0) {
+      surfaceContext.globalAlpha = 1;
+      surfaceContext.globalCompositeOperation = 'source-over';
+      surfaceContext.fillStyle = '#ffffff';
+      drawLines(surfaceContext, layout);
+      return;
     }
+    for (const fill of fills) {
+      surfaceContext.globalAlpha = fill.opacity;
+      surfaceContext.globalCompositeOperation = mapBlendMode(fill.blendMode);
+      surfaceContext.fillStyle = createPaintStyle(surfaceContext, fill.paint, layout.bounds);
+      drawLines(surfaceContext, layout);
+    }
+  };
+
+  const source = createCanvasSurface(sourceWidth, sourceHeight);
+  paintSurface(
+    source,
+    pixelScaleX,
+    pixelScaleY,
+    offsetX - layout.bounds.x * pixelScaleX,
+    offsetY - layout.bounds.y * pixelScaleY,
+  );
+  let legacySource = source;
+  if (offsetX !== 0 || offsetY !== 0 || sourceWidth !== legacySourceWidth || sourceHeight !== legacySourceHeight) {
+    // The legacy surface is painted with the exact old transform and dimensions. Keeping it
+    // separate lets old mesh cells reproduce origin/main bit for bit, while the extended surface
+    // only feeds the overhang cells outside the legacy layout box.
+    legacySource = createCanvasSurface(legacySourceWidth, legacySourceHeight);
+    paintSurface(
+      legacySource,
+      pixelScaleX,
+      pixelScaleY,
+      -layout.bounds.x * pixelScaleX,
+      -layout.bounds.y * pixelScaleY,
+    );
   }
 
   const faceWidth = Math.max(1, Math.ceil(renderBounds.width * scale));
@@ -140,7 +185,7 @@ function drawTextElement(
   const faceContext = get2dContext(face);
   faceContext.setTransform(scale, 0, 0, scale, -renderBounds.x * scale, -renderBounds.y * scale);
   applyCanvasMatrix(faceContext, matrix);
-  drawWarpedSurface(faceContext, source, layout.bounds, element.warp);
+  drawWarpedSurface(faceContext, source, layout.bounds, element.warp, sourceBounds, legacySource);
   compositeFace(context, element, face, {
     scale, viewport, effectViewport, globalLight, renderBounds, fullRenderBounds,
   });

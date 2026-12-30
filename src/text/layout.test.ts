@@ -64,13 +64,10 @@ describe('ink bounds', () => {
     };
   };
 
-  it('includes measured right overhang and negative letter spacing instead of clipping the last glyph', () => {
+  it('keeps the legacy bounds while inkBounds covers right overhang and negative letter spacing', () => {
     const element = textElement({
       text: 'WordWarp',
-      layout: {
-        size: 164,
-        letterSpacing: -0.055,
-      },
+      layout: { size: 164, letterSpacing: -0.055 },
     });
     // Chromium's measurements for the default document: advance width 842.89, real ink to
     // 846.15 because the trailing letter spacing shortens the advance but not the glyph.
@@ -82,12 +79,18 @@ describe('ink bounds', () => {
       actualBoundingBoxDescent: 32.3516,
     })), element);
 
-    const inkRight = layout.bounds.x + layout.bounds.width;
+    // The saved-geometry box is exactly the historical advance/em box.
+    expect(layout.bounds.x).toBe(0);
+    expect(layout.bounds.y).toBeCloseTo(-131.2, 6);
+    expect(layout.bounds.width).toBeCloseTo(842.8928, 6);
+    expect(layout.bounds.height).toBeCloseTo(164, 6);
+
+    const inkRight = layout.inkBounds.x + layout.inkBounds.width;
     expect(inkRight).toBeGreaterThanOrEqual(846.1472);
-    expect(layout.bounds.x).toBeLessThanOrEqual(-0.0801);
+    expect(layout.inkBounds.x).toBeLessThanOrEqual(-0.0801);
   });
 
-  it('includes left overhang from italic and swash faces', () => {
+  it('adds left overhang from italic and swash faces to inkBounds only', () => {
     const element = textElement({ text: 'Waltz', layout: { size: 120 } });
     const layout = layoutText(contextFor(() => metrics({
       width: 100,
@@ -97,11 +100,15 @@ describe('ink bounds', () => {
       actualBoundingBoxDescent: 29,
     })), element);
 
-    expect(layout.bounds.x).toBeLessThanOrEqual(-12);
-    expect(layout.bounds.x + layout.bounds.width).toBeGreaterThanOrEqual(104);
+    expect(layout.bounds.x).toBe(0);
+    expect(layout.bounds.y).toBe(-96);
+    expect(layout.bounds.width).toBe(100);
+    expect(layout.bounds.height).toBe(125);
+    expect(layout.inkBounds.x).toBeLessThanOrEqual(-12);
+    expect(layout.inkBounds.x + layout.inkBounds.width).toBeGreaterThanOrEqual(104);
   });
 
-  it('follows the ink of right-to-left and shaped text rather than its advance box', () => {
+  it('extends inkBounds for right-to-left and shaped ink beyond the advance box', () => {
     const element = textElement({
       text: 'مرحبا بالعالم',
       layout: { size: 110, direction: 'rtl' },
@@ -109,20 +116,41 @@ describe('ink bounds', () => {
     const layout = layoutText(contextFor(() => metrics({
       width: 780.1269,
       actualBoundingBoxLeft: -16.8945,
-      actualBoundingBoxRight: 776.123,
+      actualBoundingBoxRight: 790.123,
       actualBoundingBoxAscent: 64.4531,
       actualBoundingBoxDescent: 29.9805,
     })), element);
 
-    // RTL glyphs start 16.89 units inside the line origin and stop 4 units before its advance.
-    expect(layout.bounds.x).toBeGreaterThan(14);
-    expect(layout.bounds.x).toBeLessThanOrEqual(16.8945);
-    const inkRight = layout.bounds.x + layout.bounds.width;
-    expect(inkRight).toBeGreaterThanOrEqual(776.123);
-    expect(inkRight).toBeLessThan(778);
+    expect(layout.bounds.x).toBe(0);
+    expect(layout.bounds.y).toBe(-88);
+    expect(layout.bounds.width).toBeCloseTo(780.1269, 6);
+    expect(layout.bounds.height).toBeCloseTo(117.9805, 6);
+    const inkRight = layout.inkBounds.x + layout.inkBounds.width;
+    expect(inkRight).toBeGreaterThanOrEqual(790.123);
+    expect(inkRight).toBeLessThan(792);
   });
 
-  it('unions centered lines by their ink rather than by their advance boxes', () => {
+  it('keeps the legacy em-height box and extends inkBounds for descenders beyond it', () => {
+    const element = textElement({
+      text: 'Café\njumpy',
+      layout: { size: 100, lineHeight: 1 },
+    });
+    const lineMetrics: Record<string, TextMetrics> = {
+      Café: metrics({ width: 180, actualBoundingBoxLeft: 2, actualBoundingBoxRight: 182, actualBoundingBoxAscent: 70, actualBoundingBoxDescent: 5 }),
+      jumpy: metrics({ width: 220, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 220, actualBoundingBoxAscent: 50, actualBoundingBoxDescent: 40 }),
+    };
+    const layout = layoutText(contextFor((text) => lineMetrics[text]!), element);
+
+    // Legacy box: ascent floor 80, the second line's 40 descent, over one line advance.
+    expect(layout.bounds.x).toBe(0);
+    expect(layout.bounds.y).toBe(-80);
+    expect(layout.bounds.width).toBe(220);
+    expect(layout.bounds.height).toBe(220);
+    // Second line's 40-unit descender plus margin reaches 141, beyond the legacy 120 bottom.
+    expect(layout.inkBounds.y + layout.inkBounds.height).toBeGreaterThanOrEqual(141);
+  });
+
+  it('unions centered lines in inkBounds without changing their legacy alignment box', () => {
     const element = textElement({
       text: 'AB\nC',
       layout: { size: 100, align: 'center', lineHeight: 1 },
@@ -133,30 +161,14 @@ describe('ink bounds', () => {
     };
     const layout = layoutText(contextFor((text) => lineMetrics[text]!), element);
 
+    expect(layout.bounds.x).toBe(-25);
+    expect(layout.bounds.width).toBe(50);
     // AB is centered at -25..25 with ink -30..33; C is centered at -10..10 with ink -10..10.
-    expect(layout.bounds.x).toBeLessThanOrEqual(-30);
-    expect(layout.bounds.x + layout.bounds.width).toBeGreaterThanOrEqual(33);
+    expect(layout.inkBounds.x).toBeLessThanOrEqual(-30);
+    expect(layout.inkBounds.x + layout.inkBounds.width).toBeGreaterThanOrEqual(33);
   });
 
-  it('fits every line of accented text vertically instead of forcing an 80/20 em floor', () => {
-    const element = textElement({
-      text: 'Café\njumpy',
-      layout: { size: 100, lineHeight: 1 },
-    });
-    const lineMetrics: Record<string, TextMetrics> = {
-      Café: metrics({ width: 180, actualBoundingBoxLeft: 2, actualBoundingBoxRight: 182, actualBoundingBoxAscent: 70, actualBoundingBoxDescent: 5 }),
-      jumpy: metrics({ width: 220, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 220, actualBoundingBoxAscent: 50, actualBoundingBoxDescent: 25 }),
-    };
-    const layout = layoutText(contextFor((text) => lineMetrics[text]!), element);
-
-    // Line one's accent tops the box at -70; line two's descender bottoms it at 100 + 25.
-    expect(layout.bounds.y).toBeGreaterThan(-75);
-    expect(layout.bounds.y).toBeLessThanOrEqual(-70);
-    expect(layout.bounds.y + layout.bounds.height).toBeGreaterThanOrEqual(125);
-    expect(layout.bounds.y + layout.bounds.height).toBeLessThanOrEqual(128);
-  });
-
-  it('falls back to the advance box when the engine does not report overhang metrics', () => {
+  it('adds negative trailing spacing back to inkBounds when the engine reports only the advance', () => {
     const element = textElement({
       text: 'WordWarp',
       layout: { size: 164, letterSpacing: -0.055 },
@@ -171,7 +183,9 @@ describe('ink bounds', () => {
       actualBoundingBoxDescent: 32.3516,
     })), element);
 
-    expect(Number.isFinite(layout.bounds.x)).toBe(true);
-    expect(layout.bounds.x + layout.bounds.width).toBeGreaterThanOrEqual(842.8928 + 0.055 * 164);
+    expect(layout.bounds.x).toBe(0);
+    expect(layout.bounds.width).toBe(842.8928);
+    expect(Number.isFinite(layout.inkBounds.x)).toBe(true);
+    expect(layout.inkBounds.x + layout.inkBounds.width).toBeGreaterThanOrEqual(842.8928 + 0.055 * 164);
   });
 });
