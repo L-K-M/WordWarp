@@ -260,5 +260,23 @@ test.describe('canvas viewport gestures', () => {
     expect(withGestures.zoom).toBe(plain.zoom);
     expect(withGestures.left).toBeCloseTo(plain.left, 1);
     expect(withGestures.top).toBeCloseTo(plain.top, 1);
+
+    // Safari can send one more gesturechange after a finger lifts without a new gesturestart;
+    // its cumulative scale must not zoom a second time.
+    await page.getByRole('button', { name: '100%', exact: true }).click();
+    await expect.poll(async () => (await viewportState(page)).zoom).toBe('100%');
+    const box = await artboardBox(page);
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    await sendTouch('touchStart', [[1, cx - 30, cy], [2, cx + 30, cy]]);
+    expect(await dispatchGesture('gesturechange', 1.8, cx, cy)).toBe(true);
+    await sendTouch('touchEnd', [[1, cx - 30, cy]]);
+    expect(await dispatchGesture('gesturechange', 1.8, cx, cy)).toBe(true);
+    expect(await dispatchGesture('gestureend', 1.8, cx, cy)).toBe(true);
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    }));
+    await expect.poll(async () => (await viewportState(page)).zoom).toBe('100%');
+    await sendTouch('touchEnd', []);
   });
 });
