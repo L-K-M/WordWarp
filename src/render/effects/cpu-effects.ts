@@ -452,6 +452,11 @@ function renderTexture(
       const coverage = effect.clipToShape ? faceAlpha[index]! / 255 : 1;
       const globalX = x + options.originX;
       const globalY = y + options.originY;
+      // Procedural patterns describe artwork in logical document pixels, so undo the render
+      // scale before sampling: an export must put the same cells and facets in the same places
+      // as the preview. Mottle uses device coordinates with a cell size scaled below instead.
+      const logicalX = globalX / logicalScale;
+      const logicalY = globalY / logicalScale;
       const offset = index * 4;
       if (distance) {
         // The other patterns fill their whole rectangle with an opaque grey and rely on
@@ -474,34 +479,31 @@ function renderTexture(
       // here, and a hash thrown away on top of it is the last thing this loop needs.
       let value: number;
       if (pattern === 'weave') {
-        value = ((Math.floor(globalX / 3) + Math.floor(globalY / 3)) & 1) === 0 ? 0.8 : 0.25;
+        value = ((Math.floor(logicalX / 3) + Math.floor(logicalY / 3)) & 1) === 0 ? 0.8 : 0.25;
       } else if (pattern === 'halftone') {
-        value = (modulo(globalX, 8) - 4) ** 2 + (modulo(globalY, 8) - 4) ** 2 < 8 ? 0.9 : 0.1;
+        value = (modulo(logicalX, 8) - 4) ** 2 + (modulo(logicalY, 8) - 4) ** 2 < 8 ? 0.9 : 0.1;
       } else if (pattern === 'grain') {
-        value = 0.35 + hashNoise(globalX, globalY, seed) * 0.3;
+        value = 0.35 + hashNoise(logicalX, logicalY, seed) * 0.3;
       } else if (sampleMottle) {
         value = sampleMottle(globalX, globalY);
       } else if (pattern === 'crystal') {
-        // Cell size is quoted in logical document pixels, so undo the render scale before
-        // sampling: an export has to put the same facets in the same places as the preview.
         value = sampleCrystalTexture(
-          globalX / logicalScale,
-          globalY / logicalScale,
+          logicalX,
+          logicalY,
           seed,
           26 * effect.scale,
           effect.rotation,
         );
       } else if (pattern === 'stitch') {
-        // Thread spacing is quoted in logical document pixels, same as `crystal` above.
         value = sampleStitchTexture(
-          globalX / logicalScale,
-          globalY / logicalScale,
+          logicalX,
+          logicalY,
           seed,
           3.2 * effect.scale,
           effect.rotation,
         );
       } else {
-        value = hashNoise(globalX, globalY, seed);
+        value = hashNoise(logicalX, logicalY, seed);
       }
       const channel = Math.round(value * 255);
       pixels[offset] = channel;
@@ -750,23 +752,27 @@ function applyPostEffect(
   const source = image.data.slice();
   const transformed = image.data.slice();
   const amount = numericParam(effect, 'amount', 0.22);
+  const scale = Number.isFinite(options.scale) && options.scale > 0 ? options.scale : 1;
 
   if (effect.type === 'grain') {
     for (let y = 0; y < height; y += 1) {
+      const grainY = Math.trunc((y + options.originY) / scale);
       for (let x = 0; x < width; x += 1) {
         const index = (y * width + x) * 4;
         if (transformed[index + 3] === 0) continue;
-        const noise = (hashNoise(x + options.originX, y + options.originY, effect.seed) - 0.5) * 255 * amount;
+        const noise = (hashNoise(Math.trunc((x + options.originX) / scale), grainY, effect.seed) - 0.5) * 255 * amount;
         transformed[index] = clampByte(transformed[index]! + noise);
         transformed[index + 1] = clampByte(transformed[index + 1]! + noise);
         transformed[index + 2] = clampByte(transformed[index + 2]! + noise);
       }
     }
   } else if (effect.type === 'scanlines') {
-    const period = Math.max(2, Math.round(numericParam(effect, 'period', 4)));
-    const lineOffset = Math.round(numericParam(effect, 'offset', 0) * period);
+    const basePeriod = Math.max(2, Math.round(numericParam(effect, 'period', 4)));
+    const lineWidth = Math.max(1, Math.round(scale));
+    const period = Math.max(2, Math.round(basePeriod * scale));
+    const lineOffset = Math.round(numericParam(effect, 'offset', 0) * basePeriod) * lineWidth;
     for (let y = 0; y < height; y += 1) {
-      if (modulo(y + options.originY - lineOffset, period) !== 0) continue;
+      if (modulo(y + options.originY - lineOffset, period) >= lineWidth) continue;
       for (let x = 0; x < width; x += 1) {
         const offset = (y * width + x) * 4;
         transformed[offset] = Math.round(transformed[offset]! * (1 - amount));
@@ -775,7 +781,12 @@ function applyPostEffect(
       }
     }
   } else if (effect.type === 'aberration') {
-    const shift = Math.max(1, Math.round(numericParam(effect, 'amount', 3)));
+    const requested = numericParam(effect, 'amount', 3);
+    const logicalShift = Math.max(1, Math.round(requested));
+    const shift = Math.max(1, Math.min(
+      Math.round(logicalShift * scale),
+      Math.max(Math.ceil(requested * scale), Math.round(scale)),
+    ));
     if (stringParam(effect, 'mode', 'linear') === 'radial') {
       // Lateral chromatic aberration, which is what glass and lenses actually do: a real optic
       // fans the channels out along the radius from the axis, and by an amount that grows with
@@ -808,9 +819,9 @@ function applyPostEffect(
     }
   } else if (effect.type === 'glitch') {
     for (let y = 0; y < height; y += 1) {
-      const globalY = y + options.originY;
+      const globalY = Math.trunc((y + options.originY) / scale);
       const shift = hashNoise(globalY, effect.seed, 17) > 0.78
-        ? Math.round((hashNoise(globalY, 9, effect.seed) - 0.5) * 30)
+        ? Math.round(Math.round((hashNoise(globalY, 9, effect.seed) - 0.5) * 30) * scale)
         : 0;
       for (let x = 0; x < width; x += 1) {
         const destination = (y * width + x) * 4;
@@ -870,7 +881,7 @@ function applyPostEffect(
       crisp: booleanParam(effect, 'crisp', true),
     });
   } else if (effect.type === 'halftone') {
-    const frequency = Math.max(3, Math.round(numericParam(effect, 'frequency', 8)));
+    const frequency = Math.max(3, Math.round(numericParam(effect, 'frequency', 8) * scale));
     for (let y = 0; y < height; y += 1) {
       for (let x = 0; x < width; x += 1) {
         const offset = (y * width + x) * 4;
