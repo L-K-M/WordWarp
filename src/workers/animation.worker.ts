@@ -10,6 +10,9 @@ const scope = self as unknown as WorkerScope;
 
 scope.onmessage = (event) => {
   const request = event.data;
+  // Tell the page this script actually loaded; an error before this is a load failure and can
+  // safely fall back to the direct renderer.
+  scope.postMessage({ type: 'animation-ready', id: request.id });
   let phase: AnimationPhase = 'rendering';
   let progress = 0;
   void runAnimationExport(request.document, {

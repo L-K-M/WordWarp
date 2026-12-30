@@ -10,6 +10,7 @@ import {
   type AnimationPhase,
   type AnimationRunResult,
 } from './animation-run';
+import { exportFilename } from './filename';
 
 export { isExportCancelled };
 
@@ -57,7 +58,7 @@ export async function exportAnimation(
   const extension = options.format;
   return {
     blob: new Blob([new Uint8Array(result.bytes).buffer], { type: mime }),
-    filename: `${safeFilename(document.name)}.${extension}`,
+    filename: exportFilename(document, extension),
     width: result.width,
     height: result.height,
     frameCount: result.frameCount,
@@ -108,18 +109,29 @@ async function encodeInWorker(
   const id = createId();
   return await new Promise<AnimationRunResult>((resolve, reject) => {
     let settled = false;
+    let started = false;
+    let timeout: ReturnType<typeof globalThis.setTimeout> | undefined;
     const finish = (complete: () => void) => {
       if (settled) return;
       settled = true;
-      globalThis.clearTimeout(timeout);
+      if (timeout !== undefined) globalThis.clearTimeout(timeout);
       options.signal?.removeEventListener('abort', abort);
       worker.terminate();
       complete();
     };
     const abort = () => finish(() => reject(new ExportCancelledError()));
-    const timeout = globalThis.setTimeout(() => {
-      finish(() => reject(new Error('Animation export timed out')));
-    }, 120_000);
+    // Only silence is an error: a long render that keeps reporting progress may take as long as it
+    // needs, while a stalled worker still times out after two minutes without a message.
+    const resetTimeout = () => {
+      if (timeout !== undefined) globalThis.clearTimeout(timeout);
+      timeout = globalThis.setTimeout(() => {
+        finish(() => reject(new Error('Animation export timed out')));
+      }, 120_000);
+    };
+    const failWorker = (message: string) => {
+      finish(() => reject(started ? new Error(message) : new WorkerStartError(message)));
+    };
+    resetTimeout();
     if (options.signal?.aborted) {
       finish(() => reject(new ExportCancelledError()));
       return;
@@ -127,9 +139,13 @@ async function encodeInWorker(
     options.signal?.addEventListener('abort', abort, { once: true });
 
     worker.onmessage = (event: MessageEvent<AnimationWorkerResponse>) => {
+      if (settled) return;
       const message = event.data;
       if (message.id !== id) return;
+      started = true;
+      if (message.type === 'animation-ready') return;
       if (message.type === 'animation-progress') {
+        resetTimeout();
         options.onPhase?.(message.phase);
         options.onProgress?.(message.progress);
         return;
@@ -150,10 +166,10 @@ async function encodeInWorker(
       }));
     };
     worker.onerror = (event) => {
-      finish(() => reject(new Error(event.message || 'Animation worker failed')));
+      failWorker(event.message || 'Animation worker failed');
     };
     worker.onmessageerror = () => {
-      finish(() => reject(new Error('Animation worker returned an unreadable response')));
+      failWorker('Animation worker returned an unreadable response');
     };
     try {
       const request: AnimationWorkerRequest = {
@@ -180,7 +196,3 @@ export function downloadAnimation(result: AnimationExport): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-function safeFilename(name: string): string {
-  const cleaned = name.trim().replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '');
-  return cleaned || 'wordwarp';
-}

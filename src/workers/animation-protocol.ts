@@ -11,6 +11,7 @@ export interface AnimationWorkerRequest {
 }
 
 export type AnimationWorkerResponse =
+  | { type: 'animation-ready'; id: string }
   | { type: 'animation-progress'; id: string; progress: number; phase: AnimationPhase }
   | {
     type: 'animation-complete';
