@@ -11,29 +11,61 @@ export function blurAlpha(alpha: Uint8Array, width: number, height: number, sigm
   const horizontal = new Float32Array(alpha.length);
   const output = new Uint8Array(alpha.length);
 
+  // The filter has finite support, so empty rows and columns cannot contribute. Find the
+  // non-zero bounds once; everything outside them stays zero in both passes, which saves most of
+  // the work on the padded faces effects run on and is bit-identical to filtering the full
+  // surface because adding a zero term cannot change a non-negative sum.
+  let minX = width;
+  let maxX = -1;
+  let minY = height;
+  let maxY = -1;
   for (let y = 0; y < height; y += 1) {
+    const row = y * width;
     for (let x = 0; x < width; x += 1) {
+      if (alpha[row + x] === 0) continue;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (maxX < minX) return output;
+
+  const startX = Math.max(0, minX - radius);
+  const endX = Math.min(width - 1, maxX + radius);
+  for (let y = minY; y <= maxY; y += 1) {
+    const row = y * width;
+    for (let x = startX; x <= endX; x += 1) {
+      const low = Math.max(-radius, minX - x);
+      const high = Math.min(radius, maxX - x);
       let value = 0;
-      for (let offset = -radius; offset <= radius; offset += 1) {
-        const sampleX = x + offset;
-        if (sampleX >= 0 && sampleX < width) {
-          value += alpha[y * width + sampleX]! * kernel[offset + radius]!;
-        }
+      for (let offset = low; offset <= high; offset += 1) {
+        value += alpha[row + x + offset]! * kernel[offset + radius]!;
       }
-      horizontal[y * width + x] = value;
+      horizontal[row + x] = value;
     }
   }
 
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      let value = 0;
-      for (let offset = -radius; offset <= radius; offset += 1) {
-        const sampleY = y + offset;
-        if (sampleY >= 0 && sampleY < height) {
-          value += horizontal[sampleY * width + x]! * kernel[offset + radius]!;
-        }
+  // Walk the kernel offsets outside the columns so each pass reads a contiguous row. Accumulating
+  // in ascending offset order keeps the same floating-point sum as the per-pixel loop.
+  const span = endX - startX + 1;
+  const accumulator = new Float64Array(span);
+  const startY = Math.max(0, minY - radius);
+  const endY = Math.min(height - 1, maxY + radius);
+  for (let y = startY; y <= endY; y += 1) {
+    accumulator.fill(0);
+    const low = Math.max(-radius, minY - y);
+    const high = Math.min(radius, maxY - y);
+    for (let offset = low; offset <= high; offset += 1) {
+      const weight = kernel[offset + radius]!;
+      const row = (y + offset) * width + startX;
+      for (let column = 0; column < span; column += 1) {
+        accumulator[column]! += horizontal[row + column]! * weight;
       }
-      output[y * width + x] = Math.round(value);
+    }
+    const outputRow = y * width + startX;
+    for (let column = 0; column < span; column += 1) {
+      output[outputRow + column] = Math.round(accumulator[column]!);
     }
   }
   return output;
