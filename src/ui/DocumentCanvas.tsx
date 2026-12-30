@@ -25,7 +25,7 @@ import type { Element as DocumentElement, Point, Transform, WordWarpDocument } f
 import { PreviewRenderer } from '../render/preview';
 import { previewRasterScale } from '../render/preview-scale';
 import { ensureFontsForDocument } from '../text/fonts';
-import { canvasViewportCenter } from './canvas-viewport';
+import { canvasViewportCenter, measureCanvasViewport } from './canvas-viewport';
 
 /** What a drag is doing, for the history entry it opens. */
 export type GestureKind = 'move' | 'scale' | 'rotate' | 'skew';
@@ -72,7 +72,16 @@ interface DragState {
   finish: (() => void) | undefined;
 }
 
+/** Safari's trackpad pinch gesture event, which is not in the DOM type definitions. */
+interface TrackpadGestureEvent extends UIEvent {
+  scale: number;
+  clientX: number;
+  clientY: number;
+}
+
 interface PinchState {
+  /** The two touch ids this baseline was measured for. */
+  ids: [number, number];
   startDistance: number;
   /** Midpoint at pinch start, relative to the viewport content-box centre. */
   startMid: Point;
@@ -218,24 +227,117 @@ export function DocumentCanvas({
     const touches = touchesRef.current;
     const clientPoint = (event: PointerEvent): Point => [event.clientX, event.clientY];
 
+    const cancelActiveDrag = () => {
+      if (!dragRef.current) return;
+      dragRef.current = null;
+      if (moveFrameRef.current !== null) cancelAnimationFrame(moveFrameRef.current);
+      moveFrameRef.current = null;
+      pendingMoveRef.current = null;
+      setGuides(null);
+      liveRef.current.onTransformCancel?.();
+    };
+
+    let gesture: {
+      startZoom: number;
+      startPan: ViewportPan;
+      centerX: number;
+      centerY: number;
+      startClientX: number;
+      startClientY: number;
+    } | null = null;
+
+    // Safari sends gesture events for trackpad pinches and, on touch devices, alongside two-finger
+    // pointer events. Trackpad gestures zoom around their start point; while two touches are down
+    // the pointer pair owns zoom and pan, so only stop the browser's page zoom here.
+    const beginGesture = (event: Event) => {
+      const wrap = canvas.closest<HTMLElement>('.artboard-wrap');
+      if (!wrap) return;
+      const metrics = measureCanvasViewport(viewport, wrap);
+      if (!metrics) return;
+      const gestureEvent = event as TrackpadGestureEvent;
+      const live = liveRef.current;
+      gesture = {
+        startZoom: live.zoom,
+        startPan: live.pan,
+        centerX: metrics.centerX,
+        centerY: metrics.centerY,
+        startClientX: Number.isFinite(gestureEvent.clientX) ? gestureEvent.clientX : metrics.centerX,
+        startClientY: Number.isFinite(gestureEvent.clientY) ? gestureEvent.clientY : metrics.centerY,
+      };
+    };
+
+    const onGestureStart = (event: Event) => {
+      event.preventDefault();
+      if (touches.size >= 2) {
+        gesture = null;
+        return;
+      }
+      beginGesture(event);
+    };
+
+    const onGestureChange = (event: Event) => {
+      event.preventDefault();
+      if (touches.size >= 2) {
+        gesture = null;
+        return;
+      }
+      if (!gesture) beginGesture(event);
+      if (!gesture) return;
+      const gestureEvent = event as TrackpadGestureEvent;
+      const scale = Number.isFinite(gestureEvent.scale) && gestureEvent.scale > 0 ? gestureEvent.scale : 1;
+      const nextZoom = clampZoom(gesture.startZoom * scale);
+      const clientX = Number.isFinite(gestureEvent.clientX) ? gestureEvent.clientX : gesture.startClientX;
+      const clientY = Number.isFinite(gestureEvent.clientY) ? gestureEvent.clientY : gesture.startClientY;
+      liveRef.current.onViewportChange?.(
+        nextZoom,
+        zoomAroundPoint(
+          gesture.startPan,
+          gesture.startZoom,
+          nextZoom,
+          clientX - gesture.centerX,
+          clientY - gesture.centerY,
+        ),
+      );
+    };
+
+    const onGestureEnd = (event: Event) => {
+      event.preventDefault();
+      gesture = null;
+    };
+
     const beginPinch = () => {
-      const points = [...touches.values()];
-      const first = points[0];
-      const second = points[1];
+      const entries = [...touches.entries()];
+      const first = entries[0];
+      const second = entries[1];
       if (!first || !second) return;
+      const [firstId, firstPoint] = first;
+      const [secondId, secondPoint] = second;
       const { centerX, centerY } = canvasViewportCenter(viewport);
       const live = liveRef.current;
       pinchRef.current = {
-        startDistance: Math.hypot(first[0] - second[0], first[1] - second[1]),
+        ids: [firstId, secondId],
+        startDistance: Math.hypot(firstPoint[0] - secondPoint[0], firstPoint[1] - secondPoint[1]),
         startMid: [
-          (first[0] + second[0]) / 2 - centerX,
-          (first[1] + second[1]) / 2 - centerY,
+          (firstPoint[0] + secondPoint[0]) / 2 - centerX,
+          (firstPoint[1] + secondPoint[1]) / 2 - centerY,
         ],
         startZoom: live.zoom,
         startPan: live.pan,
         centerX,
         centerY,
       };
+    };
+
+    // If the active pair changed, measure a fresh baseline from the current zoom/pan and the new
+    // pair's current positions; otherwise the next move scales against the old pair's distance.
+    const syncPinchPair = () => {
+      const ids = [...touches.keys()];
+      const current = pinchRef.current;
+      if (ids.length < 2) {
+        pinchRef.current = null;
+        return;
+      }
+      if (!current || current.ids[0] !== ids[0] || current.ids[1] !== ids[1]) beginPinch();
     };
 
     const updatePinch = () => {
@@ -271,15 +373,9 @@ export function DocumentCanvas({
       if (touches.size === 2) {
         event.preventDefault();
         event.stopPropagation();
-        if (dragRef.current) {
-          dragRef.current = null;
-          if (moveFrameRef.current !== null) cancelAnimationFrame(moveFrameRef.current);
-          moveFrameRef.current = null;
-          pendingMoveRef.current = null;
-          setGuides(null);
-          liveRef.current.onTransformCancel?.();
-        }
-        // Move both pointers' capture to the viewport before their next move, so the remaining
+        cancelActiveDrag();
+        gesture = null;
+        // Move the pointers' capture to the viewport before their next move, so the remaining
         // canvas drag handlers stop seeing them even if a finger leaves the artboard.
         for (const id of touches.keys()) {
           try {
@@ -288,10 +384,19 @@ export function DocumentCanvas({
             // A pointer that already ended cannot be captured; the next move simply has no pair.
           }
         }
-        beginPinch();
+        syncPinchPair();
       } else if (touches.size > 2) {
         event.preventDefault();
         event.stopPropagation();
+        gesture = null;
+        for (const id of touches.keys()) {
+          try {
+            if (!viewport.hasPointerCapture(id)) viewport.setPointerCapture(id);
+          } catch {
+            // A pointer that already ended cannot be captured.
+          }
+        }
+        syncPinchPair();
       }
     };
 
@@ -310,20 +415,29 @@ export function DocumentCanvas({
       if (!pinchRef.current) return;
       event.preventDefault();
       event.stopPropagation();
-      if (touches.size < 2) pinchRef.current = null;
+      // Lifting one of the two active fingers leaves the remaining pair to continue from a fresh
+      // baseline, so the next move does not snap zoom or position back to the old pair's values.
+      syncPinchPair();
     };
 
     viewport.addEventListener('pointerdown', onPointerDown, { capture: true });
     viewport.addEventListener('pointermove', onPointerMove, { capture: true });
     viewport.addEventListener('pointerup', onPointerEnd, { capture: true });
     viewport.addEventListener('pointercancel', onPointerEnd, { capture: true });
+    viewport.addEventListener('gesturestart', onGestureStart, { passive: false });
+    viewport.addEventListener('gesturechange', onGestureChange, { passive: false });
+    viewport.addEventListener('gestureend', onGestureEnd, { passive: false });
     return () => {
       viewport.removeEventListener('pointerdown', onPointerDown, { capture: true });
       viewport.removeEventListener('pointermove', onPointerMove, { capture: true });
       viewport.removeEventListener('pointerup', onPointerEnd, { capture: true });
       viewport.removeEventListener('pointercancel', onPointerEnd, { capture: true });
+      viewport.removeEventListener('gesturestart', onGestureStart);
+      viewport.removeEventListener('gesturechange', onGestureChange);
+      viewport.removeEventListener('gestureend', onGestureEnd);
       touches.clear();
       pinchRef.current = null;
+      gesture = null;
     };
   }, []);
 
