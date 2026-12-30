@@ -144,7 +144,7 @@ select:focus-visible,
      whole background/box-shadow stack; the .orb-* flavours below override them. */
   --orb-hi: #aef6ff;
   --orb: #4fdcf2;
-  --orb-lo: #1fabc4;
+  --orb-lo: #2ebbd2;
   --orb-edge: #0b7285;
 
   position: relative;
@@ -153,10 +153,12 @@ select:focus-visible,
   align-items: center;
   justify-content: center;
   border-radius: 999px;
-  color: #fff;
+  /* Every flavour is a light candy gradient, so the label is dark ink with a white top highlight.
+     White text on the bright stops measured as low as 1.7:1 (pink 2.8:1, purple 3.5:1). */
+  color: #053c46;
   font-weight: 800;
   letter-spacing: 0.02em;
-  text-shadow: 0 1.5px 2px rgb(0 0 0 / 45%);
+  text-shadow: 0 1px 0 rgb(255 255 255 / 40%);
   background:
     radial-gradient(circle at 32% 22%, rgb(255 255 255 / 95%) 0 5%, rgb(255 255 255 / 45%) 12%, transparent 34%),
     radial-gradient(circle at 50% 120%, rgb(0 0 0 / 40%) 0 22%, transparent 62%),
@@ -190,13 +192,13 @@ select:focus-visible,
 .licenses-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; color: inherit; font-size: 13px; text-underline-offset: 3px; }
 .orb-lg { min-height: 58px; padding: 0 28px; font-size: 17px; }
 
-.orb-grape     { --orb-hi: #d9baff; --orb: #a06bff; --orb-lo: #7440d6; --orb-edge: #4a21a0; }
-.orb-berry     { --orb-hi: #ffb3de; --orb: #ff5fb0; --orb-lo: #d92f8f; --orb-edge: #8f1660; }
-.orb-cherry    { --orb-hi: #ffa3a3; --orb: #ff5252; --orb-lo: #d92b3a; --orb-edge: #8f1626; }
-.orb-tangerine { --orb-hi: #ffc27a; --orb: #ff8b2a; --orb-lo: #e5601b; --orb-edge: #a03c08; color: #4a1f00; text-shadow: 0 1px 0 rgb(255 255 255 / 35%); }
-.orb-sun       { --orb-hi: #fff3a0; --orb: #ffd23f; --orb-lo: #f79c1d; --orb-edge: #b96a08; color: #4a2c00; text-shadow: 0 1px 0 rgb(255 255 255 / 40%); }
-.orb-lime      { --orb-hi: #d6ffa3; --orb: #8fe34f; --orb-lo: #54b729; --orb-edge: #2f7a10; color: #173d07; text-shadow: 0 1px 0 rgb(255 255 255 / 40%); }
-.orb-aqua      { --orb-hi: #aef6ff; --orb: #4fdcf2; --orb-lo: #1fabc4; --orb-edge: #0b7285; color: #053c46; text-shadow: 0 1px 0 rgb(255 255 255 / 40%); }
+.orb-grape     { --orb-hi: #d9baff; --orb: #a06bff; --orb-lo: #9a6cf0; --orb-edge: #4a21a0; color: #24104a; }
+.orb-berry     { --orb-hi: #ffb3de; --orb: #ff5fb0; --orb-lo: #e846a3; --orb-edge: #8f1660; color: #3d0a24; }
+.orb-cherry    { --orb-hi: #ffa3a3; --orb: #ff5252; --orb-lo: #ef5a62; --orb-edge: #8f1626; color: #3d0a0c; }
+.orb-tangerine { --orb-hi: #ffc27a; --orb: #ff8b2a; --orb-lo: #ee7330; --orb-edge: #a03c08; color: #4a1f00; }
+.orb-sun       { --orb-hi: #fff3a0; --orb: #ffd23f; --orb-lo: #f79c1d; --orb-edge: #b96a08; color: #4a2c00; }
+.orb-lime      { --orb-hi: #d6ffa3; --orb: #8fe34f; --orb-lo: #54b729; --orb-edge: #2f7a10; color: #173d07; }
+.orb-aqua      { --orb-hi: #aef6ff; --orb: #4fdcf2; --orb-lo: #2ebbd2; --orb-edge: #0b7285; color: #053c46; }
 
 button:disabled {
   cursor: not-allowed;
@@ -214,18 +216,18 @@ button:disabled {
   /* Defaults keep a bean that lost its flavour class renderable, mirroring .orb. */
   --bean-hi: #d9baff;
   --bean: #a06bff;
-  --bean-lo: #7440d6;
+  --bean-lo: #9a6cf0;
   --bean-edge: #4a21a0;
 
   flex: 0 0 auto;
   min-height: 40px;
   padding: 0 20px;
   border-radius: 999px;
-  color: #fff;
+  color: #24104a;
   font-size: 14px;
   font-weight: 800;
   letter-spacing: 0.03em;
-  text-shadow: 0 1px 2px rgb(0 0 0 / 40%);
+  text-shadow: 0 1px 0 rgb(255 255 255 / 40%);
   background:
     radial-gradient(circle at 30% 22%, rgb(255 255 255 / 80%) 0 6%, transparent 32%),
     linear-gradient(165deg, var(--bean-hi), var(--bean) 55%, var(--bean-lo));
@@ -249,7 +251,6 @@ button:disabled {
 }
 
 .bean.active {
-  color: var(--cream);
   filter: brightness(1.16) saturate(1.2);
   transform: translateY(-2px);
   box-shadow:
@@ -267,13 +268,13 @@ button:disabled {
   transform: translateY(-3px);
 }
 
-.bean-0 { --bean-hi: #d9baff; --bean: #a06bff; --bean-lo: #7440d6; --bean-edge: #4a21a0; }
-.bean-1 { --bean-hi: #ffb3de; --bean: #ff5fb0; --bean-lo: #d92f8f; --bean-edge: #8f1660; }
-.bean-2 { --bean-hi: #aef6ff; --bean: #4fdcf2; --bean-lo: #1fabc4; --bean-edge: #0b7285; }
-.bean-3 { --bean-hi: #d6ffa3; --bean: #8fe34f; --bean-lo: #54b729; --bean-edge: #2f7a10; }
-.bean-4 { --bean-hi: #fff3a0; --bean: #ffd23f; --bean-lo: #f79c1d; --bean-edge: #b96a08; }
-.bean-5 { --bean-hi: #ffc27a; --bean: #ff8b2a; --bean-lo: #e5601b; --bean-edge: #a03c08; }
-.bean-6 { --bean-hi: #ffa3a3; --bean: #ff5252; --bean-lo: #d92b3a; --bean-edge: #8f1626; }
+.bean-0 { --bean-hi: #d9baff; --bean: #a06bff; --bean-lo: #9a6cf0; --bean-edge: #4a21a0; color: #24104a; }
+.bean-1 { --bean-hi: #ffb3de; --bean: #ff5fb0; --bean-lo: #e846a3; --bean-edge: #8f1660; color: #3d0a24; }
+.bean-2 { --bean-hi: #aef6ff; --bean: #4fdcf2; --bean-lo: #2ebbd2; --bean-edge: #0b7285; color: #053c46; }
+.bean-3 { --bean-hi: #d6ffa3; --bean: #8fe34f; --bean-lo: #54b729; --bean-edge: #2f7a10; color: #173d07; }
+.bean-4 { --bean-hi: #fff3a0; --bean: #ffd23f; --bean-lo: #f79c1d; --bean-edge: #b96a08; color: #4a2c00; }
+.bean-5 { --bean-hi: #ffc27a; --bean: #ff8b2a; --bean-lo: #ee7330; --bean-edge: #a03c08; color: #4a1f00; }
+.bean-6 { --bean-hi: #ffa3a3; --bean: #ff5252; --bean-lo: #ef5a62; --bean-edge: #8f1626; color: #3d0a0c; }
 
 /* Jelly form fields */
 .jelly-field,
@@ -795,10 +796,10 @@ button:disabled {
 
 .preset-meta small {
   margin-top: 3px;
-  color: rgb(184 240 226 / 72%);
-  font-size: 11px;
+  color: rgb(184 240 226 / 88%);
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.1em;
 }
 
 .foundation-note {
@@ -1021,11 +1022,11 @@ button:disabled {
   padding: 5px 12px;
   border: 2px solid rgb(14 107 114 / 40%);
   border-radius: 999px;
-  color: rgb(4 51 58 / 75%);
-  font-size: 11px;
+  color: rgb(4 51 58 / 88%);
+  font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.08em;
-  background: rgb(255 255 255 / 65%);
+  background: rgb(255 255 255 / 75%);
 }
 
 .render-error {
@@ -1310,9 +1311,9 @@ button:disabled {
   align-items: center;
   gap: 8px;
   color: var(--mint);
-  font-size: 12px;
+  font-size: 13px;
 }
-.inspector-panel .metadata-field > span { margin: 0; color: inherit; font-size: 12px; text-transform: none; }
+.inspector-panel .metadata-field > span { margin: 0; color: inherit; font-size: 13px; text-transform: none; }
 .inspector-panel .metadata-field input:not([type="checkbox"]),
 .inspector-panel .metadata-field select,
 .inspector-panel .metadata-field textarea {
@@ -1342,7 +1343,7 @@ button:disabled {
 .metadata-curve circle { fill: var(--yellow); }
 .metadata-curve .metadata-field + .metadata-field { margin-top: 8px; }
 .inspector-empty { padding: 14px; color: var(--mint); font-size: 13px; line-height: 1.5; }
-.inspector-hint { margin: 4px 5px 12px; color: var(--mint); font-size: 12px; line-height: 1.5; }
+.inspector-hint { margin: 4px 5px 12px; color: var(--mint); font-size: 13px; line-height: 1.5; }
 
 .effect-color-controls {
   display: flex;
@@ -1436,8 +1437,8 @@ button:disabled {
 
 @media (pointer: coarse) {
   .effect-list .gradient-stop-handle {
-    width: 22px;
-    border-radius: 11px;
+    width: 30px;
+    border-radius: 15px;
   }
 }
 
@@ -1570,8 +1571,8 @@ button:disabled {
   flex: 0 0 auto;
   padding: 0 12px;
   border-left: 2px dashed rgb(23 183 189 / 40%);
-  color: rgb(184 240 226 / 75%);
-  font-size: 12px;
+  color: rgb(184 240 226 / 88%);
+  font-size: 13px;
   font-weight: 800;
   background: transparent;
 }
@@ -2066,8 +2067,14 @@ button:disabled {
   .bean,
   .jelly-select,
   .font-picker-button,
-  .effect-list button {
+  .effect-list button,
+  .inspector-tabs button,
+  .background-swatch {
     min-height: 44px;
+  }
+
+  .metadata-section summary {
+    padding-block: 10px;
   }
 
   .effect-color-controls input[type="color"] {
@@ -2119,9 +2126,9 @@ button:disabled {
   margin: 0 0 5px;
   padding: 4px 2px;
   background: var(--pool);
-  color: var(--gel-bright);
-  font-size: 0.62rem;
-  letter-spacing: 0.12em;
+  color: var(--mint);
+  font-size: 0.72rem;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 
@@ -2143,7 +2150,7 @@ button:disabled {
   background: rgb(23 183 189 / 12%);
   color: var(--foam);
   font: inherit;
-  font-size: 0.68rem;
+  font-size: 0.78rem;
   cursor: pointer;
 }
 
@@ -2183,7 +2190,7 @@ button:disabled {
   background: rgb(23 183 189 / 12%);
   color: var(--foam);
   font: inherit;
-  font-size: 0.66rem;
+  font-size: 0.78rem;
   cursor: pointer;
 }
 

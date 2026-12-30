@@ -973,12 +973,13 @@ export function App() {
             />
             <kbd>/</kbd>
           </label>
-          <div className="preset-categories" aria-label="Preset categories">
+          <div className="preset-categories" role="group" aria-label="Preset categories">
             {presetCategories.map((category, index) => (
               <button
                 key={category.id}
                 type="button"
                 className={`bean bean-${index % BEAN_COLOR_COUNT} ${presetCategory === category.id ? 'active' : ''}`}
+                aria-pressed={presetCategory === category.id}
                 onClick={() => setPresetCategory(category.id)}
               >
                 {category.label}
@@ -1032,7 +1033,7 @@ export function App() {
 
         <main className="canvas-panel">
           <div className="canvas-toolbar">
-            <div className="tool-group" aria-label="Canvas tools">
+            <div className="tool-group" role="group" aria-label="Canvas tools">
               <button className="orb orb-xs orb-lime" type="button" onClick={addText}>Add Text</button>
               <button
                 ref={stampButtonRef}
@@ -1405,6 +1406,7 @@ export function App() {
               <button
                 className="layer-main"
                 type="button"
+                aria-pressed={element.id === selectedElementId}
                 onClick={() => selectElement(element.id)}
               >
                 <span className="layer-kind">{element.type === 'text' ? 'T' : 'S'}</span>
@@ -1428,7 +1430,7 @@ export function App() {
             </div>
           ))}
         </div>
-        <div className="layer-actions">
+        <div className="layer-actions" role="group" aria-label="Layer actions">
           <button className="orb orb-xs orb-grape" type="button" onClick={() => moveSelectedLayer(-1)} disabled={!selectedElementId} aria-label="Move layer backward">BACK</button>
           <button className="orb orb-xs orb-grape" type="button" onClick={() => moveSelectedLayer(1)} disabled={!selectedElementId} aria-label="Move layer forward">FWD</button>
           <button className="orb orb-xs orb-aqua" type="button" onClick={duplicateSelected} disabled={!selectedElementId} aria-label="Duplicate selected layer" title="Duplicate (Ctrl+D)">DUP</button>
