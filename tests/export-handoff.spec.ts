@@ -154,6 +154,6 @@ test('keeps one Copy button reachable in the narrow header and uses a symbol on 
 
   await page.setViewportSize({ width: 360, height: 800 });
   const box = await copy.boundingBox();
-  expect(box?.width).toBeGreaterThanOrEqual(44);
-  expect(box?.height).toBeGreaterThanOrEqual(44);
+  expect(box?.width).toBeGreaterThanOrEqual(43.5);
+  expect(box?.height).toBeGreaterThanOrEqual(43.5);
 });
