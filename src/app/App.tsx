@@ -147,7 +147,22 @@ export function App() {
         return;
       }
       if (stopped) return;
-      autosaveRef.current = startAutosave(documentStore, () => pushToast('Autosave is unavailable', 'warning'));
+      let autosaveToastId: string | null = null;
+      autosaveRef.current = startAutosave(
+        documentStore,
+        (error) => {
+          const message = error instanceof Error ? error.message : 'Autosave is unavailable';
+          if (autosaveToastId) dismissToast(autosaveToastId);
+          autosaveToastId = pushToast(message, 'error');
+        },
+        2000,
+        {
+          onSaved: () => {
+            if (autosaveToastId) dismissToast(autosaveToastId);
+            autosaveToastId = null;
+          },
+        },
+      );
       setIsHydrated(true);
     })();
     return () => {
@@ -155,7 +170,7 @@ export function App() {
       autosaveRef.current?.stop();
       autosaveRef.current = null;
     };
-  }, [pushToast, replaceDocument, selectElement]);
+  }, [dismissToast, pushToast, replaceDocument, selectElement]);
 
   useEffect(() => {
     if (!isHydrated) return;
