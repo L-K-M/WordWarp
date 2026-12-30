@@ -32,6 +32,8 @@ export default defineConfig({
         scope: base,
         icons: [
           { src: `${base}wordwarp-icon.svg`, sizes: 'any', type: 'image/svg+xml' },
+          { src: `${base}wordwarp-icon-192.png`, sizes: '192x192', type: 'image/png' },
+          { src: `${base}wordwarp-icon-512.png`, sizes: '512x512', type: 'image/png' },
           { src: `${base}wordwarp-maskable.svg`, sizes: 'any', type: 'image/svg+xml', purpose: 'maskable' },
         ],
       },

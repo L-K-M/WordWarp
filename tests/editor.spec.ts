@@ -623,6 +623,42 @@ test('uses the configured PWA base path', async ({ page }, testInfo) => {
   expect(scope).toBe(expectedUrl);
 });
 
+test('ships raster app icons for home screens and launchers that skip SVG', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.goto('./');
+
+  // iOS takes the home screen icon from this link and needs a PNG there, one square picture
+  // without transparency, since the system rounds the corners itself.
+  const touch = await page.evaluate(async () => {
+    const link = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+    if (!link) return null;
+    const response = await fetch(link.href);
+    return { href: link.href, type: response.headers.get('content-type'), bytes: [...new Uint8Array(await response.arrayBuffer())] };
+  });
+  expect(touch?.type).toBe('image/png');
+  expect(touch?.href).toBe(new URL('./apple-touch-icon.png', page.url()).href);
+  const touchImage = decode(Buffer.from(touch?.bytes ?? []));
+  expect([touchImage.width, touchImage.height]).toEqual([180, 180]);
+  expect(touchImage.channels).toBe(3);
+
+  // The manifest keeps its SVG icons and adds 192 px and 512 px PNGs beside them.
+  const icons = await page.evaluate(async () => {
+    const response = await fetch(document.querySelector<HTMLLinkElement>('link[rel="manifest"]')!.href);
+    return (await response.json() as { icons: { src: string; sizes: string; type: string }[] }).icons;
+  });
+  expect(icons.some((icon) => icon.sizes === 'any' && icon.type === 'image/svg+xml')).toBe(true);
+  // Each entry is resolved against the page, as a browser does, so the check holds under any
+  // base path.
+  for (const size of [192, 512]) {
+    const icon = icons.find((candidate) => candidate.type === 'image/png' && candidate.sizes === `${size}x${size}`);
+    expect(icon && new URL(icon.src, page.url()).pathname).toBe(new URL(`./wordwarp-icon-${size}.png`, page.url()).pathname);
+    const response = await page.request.get(new URL(icon?.src ?? '', page.url()).href);
+    expect(response.headers()['content-type']).toBe('image/png');
+    const image = decode(await response.body());
+    expect([image.width, image.height]).toEqual([size, size]);
+  }
+});
+
 test('style library scrolls to every preset and previews the real render', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
   await page.setViewportSize({ width: 1440, height: 900 });
