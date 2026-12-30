@@ -122,12 +122,6 @@ export function App() {
   const [serviceWorkerUpdate, setServiceWorkerUpdate] = useState<ServiceWorkerUpdate | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
-  // The store's first document is the untouched starter. A restored or shared document replaces it
-  // before hydration finishes, so this id is the difference between starter copy that should behave
-  // like a placeholder and a user's own text that happens to say "WordWarp".
-  const [starterTextId, setStarterTextId] = useState<string | null>(
-    () => documentStore.getState().document.elements[0]?.id ?? null,
-  );
   const [liveMessage, setLiveMessage] = useState('');
   const [warpEditingFor, setWarpEditingFor] = useState<string | null>(null);
   const animationTimeRef = useRef(0);
@@ -155,7 +149,10 @@ export function App() {
   const undo = useDocumentStore((state) => state.undo);
   const redo = useDocumentStore((state) => state.redo);
   const selectedElementId = useEditorStore((state) => state.selectedElementId);
+  const starterTextId = useEditorStore((state) => state.starterTextId);
   const selectElement = useEditorStore((state) => state.selectElement);
+  const startWithDefaultDocument = useEditorStore((state) => state.startWithDefaultDocument);
+  const clearStarterText = useEditorStore((state) => state.clearStarterText);
   const zoom = useEditorStore((state) => state.zoom);
   const pan = useEditorStore((state) => state.pan);
   const setZoomPan = useEditorStore((state) => state.setZoomPan);
@@ -872,7 +869,7 @@ export function App() {
 
   const updateText = (text: string) => {
     if (!selectedText) return;
-    if (selectedText.id === starterTextId) setStarterTextId(null);
+    if (selectedText.id === starterTextId) clearStarterText();
     updateDocument(
       'Edit text',
       (draft) => {
@@ -1278,8 +1275,7 @@ export function App() {
       setIsStartingFresh(false);
       return;
     }
-    replaceDocument(freshDocument);
-    selectElement(freshDocument.elements[0]?.id ?? null);
+    startWithDefaultDocument(freshDocument);
     clearShareFragment();
     autosaveRef.current?.stop();
     autosaveRef.current = startAutosave(documentStore, () => pushToast('Autosave is unavailable', 'warning'));
@@ -1288,10 +1284,14 @@ export function App() {
     setRestoreError(null);
   };
 
-  const activateDocument = (next: WordWarpDocument) => {
+  const activateDocument = (next: WordWarpDocument, isStarter = false) => {
     autosaveRef.current?.stop();
-    replaceDocument(next);
-    selectElement(next.elements[0]?.id ?? null);
+    if (isStarter) {
+      startWithDefaultDocument(next);
+    } else {
+      replaceDocument(next);
+      selectElement(next.elements[0]?.id ?? null);
+    }
     clearShareFragment();
     autosaveRef.current = startAutosave(documentStore, () => pushToast('Autosave is unavailable', 'warning'));
   };
@@ -1311,7 +1311,7 @@ export function App() {
     await flushCurrentDocument();
     const fresh = createDefaultDocument();
     await addProject(fresh);
-    activateDocument(fresh);
+    activateDocument(fresh, true);
   };
 
   const openProject = async (id: string) => {
@@ -1347,7 +1347,7 @@ export function App() {
     await closing?.flush().catch(() => undefined);
     const fresh = createDefaultDocument();
     await saveDocument(fresh);
-    activateDocument(fresh);
+    activateDocument(fresh, true);
     // Stopping the old autosave tries a failed save once more. Without waiting for that attempt, it
     // could bring the deleted project back.
     await closing?.flush().catch(() => undefined);

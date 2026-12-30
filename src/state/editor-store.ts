@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { clampZoom, type ViewportPan } from '../geometry/viewport';
 import { documentStore } from './document-store';
 import { SelectionTracker } from './selection';
+import type { WordWarpDocument } from '../model/types';
 
 type ViewportMode = 'mobile' | 'tablet' | 'desktop';
 
@@ -101,6 +102,7 @@ export function defaultPresetSizeStep(viewportWidth: number): number {
 
 interface EditorState {
   selectedElementId: string | null;
+  starterTextId: string | null;
   zoom: number;
   pan: ViewportPan;
   leftPanelOpen: boolean;
@@ -109,6 +111,8 @@ interface EditorState {
   rackWidth: number;
   presetSizeStep: number;
   selectElement: (id: string | null) => void;
+  startWithDefaultDocument: (document: WordWarpDocument) => void;
+  clearStarterText: () => void;
   setZoom: (zoom: number) => void;
   setZoomPan: (zoom: number, pan: ViewportPan) => void;
   setPan: (x: number, y: number) => void;
@@ -125,6 +129,10 @@ const selection = new SelectionTracker(documentStore.getState().document.element
 
 export const useEditorStore = create<EditorState>((set) => ({
   selectedElementId: selection.id,
+  // Only a document the app itself puts in as a fresh starter gets this marker. Restored, shared,
+  // opened and duplicated documents replace the document without touching it, even when their text
+  // is still the starter copy.
+  starterTextId: documentStore.getState().document.elements[0]?.id ?? null,
   zoom: 1,
   pan: { x: 0, y: 0 },
   leftPanelOpen: initialViewportMode === 'desktop',
@@ -155,6 +163,13 @@ export const useEditorStore = create<EditorState>((set) => ({
       leftPanelOpen: rightPanelOpen && state.viewportMode !== 'desktop' ? false : state.leftPanelOpen,
     };
   }),
+  startWithDefaultDocument: (document) => {
+    documentStore.getState().replaceDocument(document);
+    const firstElementId = document.elements[0]?.id ?? null;
+    selection.select(firstElementId);
+    set({ selectedElementId: firstElementId, starterTextId: firstElementId });
+  },
+  clearStarterText: () => set({ starterTextId: null }),
   syncPanelsForViewport: (width) => set((state) => {
     const nextMode = viewportMode(width);
     if (nextMode === state.viewportMode) return state;

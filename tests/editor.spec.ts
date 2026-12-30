@@ -60,6 +60,10 @@ test('restored text that matches the starter copy keeps normal editing', async (
 
   await expect(content).toHaveValue('WordWarp');
   await content.click();
+  await expect.poll(async () => content.evaluate((field) => {
+    const textarea = field as HTMLTextAreaElement;
+    return textarea.selectionStart === textarea.selectionEnd;
+  })).toBe(true);
   await page.keyboard.press('End');
   await page.keyboard.type(' again');
   await expect(content).toHaveValue('WordWarp again');
@@ -93,6 +97,27 @@ test('refuses fallback glyphs when a bundled font cannot load', async ({ page },
   await picker.click();
   await page.getByRole('option', { name: 'Arial Black' }).click();
   await expect(page.locator('.font-warning')).toHaveCount(0);
+});
+
+test('a fresh document after a damaged save keeps first-edit starter behavior', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.addInitScript(() => {
+    localStorage.setItem('wordwarp:document', JSON.stringify({ broken: true }));
+  });
+  await page.goto('./');
+
+  await expect(page.getByText('Could not restore your saved document')).toBeVisible();
+  await page.getByRole('button', { name: 'Start a new document' }).click();
+
+  const content = page.getByLabel('Content');
+  await expect(content).toHaveValue('WordWarp');
+  await content.click();
+  await expect.poll(async () => content.evaluate((field) => {
+    const textarea = field as HTMLTextAreaElement;
+    return { start: textarea.selectionStart, end: textarea.selectionEnd };
+  })).toEqual({ start: 0, end: 'WordWarp'.length });
+  await page.keyboard.type('Mia turns 7!');
+  await expect(content).toHaveValue('Mia turns 7!');
 });
 
 test('edits text, applies a preset, and exports transparent PNG', async ({ page }, testInfo) => {
