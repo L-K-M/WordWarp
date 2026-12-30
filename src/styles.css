@@ -2483,8 +2483,9 @@ button.project-open:disabled {
     overflow: hidden;
   }
 
-  /* An overlay costs the canvas nothing, so it keeps whatever width the user set on the desktop
-     layout -- capped short of the full window, which leaves the canvas visible behind it. */
+  /* An overlay costs the canvas no grid width, but it still covers whatever lies beneath it.
+     Cap the desktop preference at two small-card columns here so the artboard beside it stays
+     visible enough to preview a style before the rack closes. */
   .workspace:not(.left-closed) .preset-panel {
     position: fixed;
     top: var(--topbar-height);
@@ -2492,9 +2493,37 @@ button.project-open:disabled {
     left: 0;
     z-index: 30;
     visibility: visible;
-    width: min(var(--rack-user-width), 86vw);
+    width: min(var(--rack-user-width), 360px, 86vw);
     border-radius: 0 26px 26px 0;
     box-shadow: 20px 0 50px rgb(0 0 0 / 45%);
+  }
+}
+
+@media (min-width: 741px) and (max-width: 1050px) {
+  /* The preset rack is fixed at this width, so it no longer participates in grid placement.
+     Without explicit columns the canvas becomes the first in-flow item and lands in the rack's
+     zero-width track, while a closed inspector still occupies the wide middle track. Keep the
+     canvas in the centre column and make the right track exactly the inspector's state. */
+  .workspace,
+  .workspace.left-closed {
+    grid-template-columns: 0 minmax(340px, 1fr) 352px;
+  }
+
+  .workspace.right-closed,
+  .workspace.left-closed.right-closed {
+    grid-template-columns: 0 minmax(340px, 1fr) 0;
+  }
+
+  .workspace .canvas-panel {
+    grid-column: 2;
+  }
+
+  .workspace .inspector-panel {
+    grid-column: 3;
+  }
+
+  .workspace.right-closed .inspector-panel {
+    border-left-width: 0;
   }
 }
 
