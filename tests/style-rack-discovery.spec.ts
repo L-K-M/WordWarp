@@ -1,10 +1,14 @@
 import { expect, test } from '@playwright/test';
 
+import { BUILT_IN_PRESETS } from '../src/presets/library';
+
+const TOTAL_PRESETS = BUILT_IN_PRESETS.length;
+
 test('keeps favourite styles across filters and reloads', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
-  await expect(page.locator('.preset-card')).toHaveCount(125);
+  await expect(page.locator('.preset-card')).toHaveCount(TOTAL_PRESETS);
 
   const goldBar = page.locator('.preset-tile', {
     has: page.locator('strong', { hasText: /^Gold Bar$/ }),
@@ -22,14 +26,14 @@ test('keeps favourite styles across filters and reloads', async ({ page }, testI
   await expect(page.locator('.preset-card strong')).toHaveText('Gold Bar');
 
   await page.reload();
-  await expect(page.locator('.preset-card')).toHaveCount(125);
+  await expect(page.locator('.preset-card')).toHaveCount(TOTAL_PRESETS);
   await page.locator('.preset-categories button', { hasText: /^Favourites$/ }).click();
   await expect(page.locator('.preset-card strong')).toHaveText('Gold Bar');
 
   await page.getByRole('button', { name: 'Favourite: Gold Bar' }).click();
   await expect(page.getByText('No favourites yet. Tap the heart on a style to keep it here.')).toBeVisible();
   await page.getByRole('button', { name: 'Show all styles' }).click();
-  await expect(page.locator('.preset-card')).toHaveCount(125);
+  await expect(page.locator('.preset-card')).toHaveCount(TOTAL_PRESETS);
 });
 
 test('surprises with a curated style, says how to go back, and Undo restores it', async ({ page }, testInfo) => {
