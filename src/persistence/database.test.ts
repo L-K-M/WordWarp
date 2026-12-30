@@ -156,6 +156,40 @@ describe('document persistence', () => {
       });
       await saveDocument(fresh);
       expect(await loadActiveDocument()).toEqual(fresh);
+
+      // Autosave names the revision it expects, so it reads the copy first.
+      storage.set('wordwarp:document', '{not json');
+      await saveDocument(fresh, fresh.meta.modified);
+      expect(await loadActiveDocument()).toEqual(fresh);
+    } finally {
+      await resetDatabaseForTests();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('leaves a fallback copy from a newer version alone', async () => {
+    const document = createDefaultDocument({
+      documentId: 'fallback-from-tomorrow',
+      elementId: 'fallback-element',
+      fillId: 'fallback-fill',
+      now: '2026-01-02T03:04:05.000Z',
+    });
+    const newer = JSON.stringify({ ...document, version: 9999 });
+    const storage = new Map<string, string>([['wordwarp:document', newer]]);
+    vi.stubGlobal('indexedDB', {
+      open: () => {
+        throw new DOMException('IndexedDB is unavailable', 'InvalidStateError');
+      },
+    });
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    });
+
+    try {
+      await expect(saveDocument(document, document.meta.modified)).rejects.toThrow('newer version');
+      expect(storage.get('wordwarp:document')).toBe(newer);
     } finally {
       await resetDatabaseForTests();
       vi.unstubAllGlobals();

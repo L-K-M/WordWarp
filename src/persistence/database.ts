@@ -15,6 +15,8 @@ interface WordWarpDb extends DBSchema {
   };
 }
 
+class NewerDocumentError extends Error {}
+
 let databasePromise: Promise<IDBPDatabase<WordWarpDb>> | null = null;
 
 function database(): Promise<IDBPDatabase<WordWarpDb>> {
@@ -92,8 +94,10 @@ function saveLocalFallback(document: WordWarpDocument, expectedModified?: string
     let existing: WordWarpDocument | null = null;
     try {
       existing = readSavedJson(existingSerialized);
-    } catch {
+    } catch (error) {
       // A damaged fallback copy cannot be compared or recovered; the incoming document replaces it.
+      // One from a newer version is intact, and an old tab must not write over it.
+      if (error instanceof NewerDocumentError) throw error;
     }
     if (
       existing?.id === document.id &&
@@ -138,7 +142,7 @@ function readSavedDocument(value: unknown): WordWarpDocument {
     return loadDocument(value);
   } catch (error) {
     if (error instanceof Error && error.message.includes('newer than supported')) {
-      throw new Error('This saved document was made by a newer version of WordWarp.', { cause: error });
+      throw new NewerDocumentError('This saved document was made by a newer version of WordWarp.', { cause: error });
     }
     throw new Error('The saved document is damaged and cannot be opened.', { cause: error });
   }
