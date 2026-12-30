@@ -74,6 +74,55 @@ describe('effect fields', () => {
     expect(distance[4 * width + 2]).toBeCloseTo(0.5 - 184 / 255, 5);
   });
 
+  it('blurs a sparse mask exactly like a full convolution', () => {
+    const width = 19;
+    const height = 13;
+    const alpha = new Uint8Array(width * height);
+    for (let index = 0; index < alpha.length; index += 1) {
+      const x = index % width;
+      const y = Math.floor(index / width);
+      alpha[index] = (x * 37 + y * 61 + x * y * 3) % 7 === 0 ? 255 : 0;
+    }
+    const sigma = 1.7;
+    const radius = Math.ceil(sigma * 3);
+    const kernel = Array.from({ length: radius * 2 + 1 }, (_, index) => {
+      const offset = index - radius;
+      return Math.exp(-(offset * offset) / (2 * sigma * sigma));
+    });
+    const total = kernel.reduce((sum, value) => sum + value, 0);
+    const normalized = kernel.map((value) => value / total);
+    const horizontal = new Float32Array(alpha.length);
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        let value = 0;
+        for (let offset = -radius; offset <= radius; offset += 1) {
+          const sampleX = x + offset;
+          if (sampleX >= 0 && sampleX < width) {
+            value += alpha[y * width + sampleX]! * normalized[offset + radius]!;
+          }
+        }
+        horizontal[y * width + x] = value;
+      }
+    }
+    const expected = new Uint8Array(alpha.length);
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        let value = 0;
+        for (let offset = -radius; offset <= radius; offset += 1) {
+          const sampleY = y + offset;
+          if (sampleY >= 0 && sampleY < height) {
+            value += horizontal[sampleY * width + x]! * normalized[offset + radius]!;
+          }
+        }
+        expected[y * width + x] = Math.round(value);
+      }
+    }
+
+    expect(Array.from(blurAlpha(alpha, width, height, sigma))).toEqual(Array.from(expected));
+    expect(Array.from(blurAlpha(new Uint8Array(width * height), width, height, sigma)))
+      .toEqual(Array.from(new Uint8Array(width * height)));
+  });
+
   it('blurs alpha symmetrically without changing total energy materially', () => {
     const alpha = new Uint8Array(9 * 9);
     alpha[4 * 9 + 4] = 255;
