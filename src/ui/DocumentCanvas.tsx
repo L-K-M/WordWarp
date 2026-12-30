@@ -24,7 +24,7 @@ import { clampZoom, zoomAroundPoint, type ViewportPan } from '../geometry/viewpo
 import type { Element as DocumentElement, Point, Transform, WordWarpDocument } from '../model/types';
 import { PreviewRenderer } from '../render/preview';
 import { previewRasterScale } from '../render/preview-scale';
-import { ensureFontsForDocument } from '../text/fonts';
+import { ensureFontsForDocument, joinFontNames, missingBundledFonts } from '../text/fonts';
 import { canvasViewportCenter, measureCanvasViewport } from './canvas-viewport';
 
 /** What a drag is doing, for the history entry it opens. */
@@ -150,11 +150,15 @@ export function DocumentCanvas({
   // Bumped when a bundled font finishes loading, so the swap from fallback face to real face
   // paints without waiting for the next document edit.
   const [fontsReady, setFontsReady] = useState(0);
+  const [fontWarning, setFontWarning] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     void ensureFontsForDocument(deferredDocument).then((loadedSomething) => {
-      if (!cancelled && loadedSomething) setFontsReady((count) => count + 1);
+      if (cancelled) return;
+      const missingFonts = missingBundledFonts(deferredDocument);
+      setFontWarning(missingFonts.length ? previewFontWarning(missingFonts) : null);
+      if (loadedSomething) setFontsReady((count) => count + 1);
     }, (fontError: unknown) => {
       // Individual font failures never reach here (loadBundledFont resolves false); this only
       // fires for an unexpected error in the document traversal itself. Purely defensive.
@@ -783,6 +787,7 @@ export function DocumentCanvas({
         )}
       </svg>
       <span className="renderer-badge">{backend === 'webgl2' ? 'WEBGL2' : '2D FALLBACK'}</span>
+      {fontWarning && <span className="font-warning" role="status">{fontWarning}</span>}
       {error && <span className="render-error" role="alert">{error}</span>}
       {document.elements.length === 0 && (
         <div className="empty-canvas">
@@ -798,6 +803,13 @@ export function DocumentCanvas({
       </span>
     </div>
   );
+}
+
+function previewFontWarning(missingFonts: readonly string[]): string {
+  const single = missingFonts.length === 1;
+  const fallback = single ? 'a fallback font' : 'fallback fonts';
+  const alternative = single ? 'another font' : 'different fonts';
+  return `${joinFontNames(missingFonts)} could not load. Using ${fallback}. Reload or choose ${alternative} before exporting.`;
 }
 
 interface HandleGlyphProps {

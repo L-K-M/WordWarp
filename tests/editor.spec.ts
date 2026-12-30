@@ -65,6 +65,36 @@ test('restored text that matches the starter copy keeps normal editing', async (
   await expect(content).toHaveValue('WordWarp again');
 });
 
+test('refuses fallback glyphs when a bundled font cannot load', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.addInitScript(() => {
+    class FailingFontFace {
+      load() {
+        return Promise.reject(new Error('Bundled font blocked for this test'));
+      }
+    }
+    window.FontFace = FailingFontFace as unknown as typeof FontFace;
+    Object.defineProperty(window, 'Worker', { configurable: true, value: undefined });
+  });
+  await page.goto('./');
+
+  const picker = page.getByRole('button', { name: /Font family/ });
+  await picker.click();
+  await page.getByRole('option', { name: 'Bungee' }).click();
+  await expect(picker).toContainText('Bungee');
+  await expect(page.locator('.font-warning')).toContainText('Bungee could not load');
+  await expect(page.locator('.font-warning')).toContainText('Using a fallback font');
+
+  await page.getByRole('button', { name: /Export PNG/ }).click();
+  await expect(page.locator('.toast-region')).toContainText(
+    'Export stopped because Bungee could not load. Reload the page and try again, or choose another font.',
+  );
+
+  await picker.click();
+  await page.getByRole('option', { name: 'Arial Black' }).click();
+  await expect(page.locator('.font-warning')).toHaveCount(0);
+});
+
 test('edits text, applies a preset, and exports transparent PNG', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
   await page.goto('./');
