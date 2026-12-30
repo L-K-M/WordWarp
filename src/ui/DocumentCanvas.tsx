@@ -49,8 +49,6 @@ interface DragState {
   frame: ElementFrame;
   transform: Transform;
   pointerStart: Point;
-  /** Artboard rectangle in client coordinates, read once when the gesture opens. */
-  rect: DOMRect;
   /**
    * What closes this gesture's history entry, taken when it opened. Held here rather than read
    * from props at the end so an unmount mid-drag can still close it with the right callback.
@@ -81,7 +79,7 @@ export function DocumentCanvas({
   const deferredDocument = useDeferredValue(document);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<DragState | null>(null);
-  const pendingMoveRef = useRef<{ pointer: Point; shiftKey: boolean } | null>(null);
+  const pendingMoveRef = useRef<{ clientX: number; clientY: number; shiftKey: boolean } | null>(null);
   const moveFrameRef = useRef<number | null>(null);
   const renderedRef = useRef(onRendered);
   const rendererErrorRef = useRef(onRendererError);
@@ -94,6 +92,7 @@ export function DocumentCanvas({
   // The artboard's laid-out width, which the CSS zoom transform does not affect. Multiplying it
   // back in gives the size on screen without reading a rect mid-zoom-transition.
   const [layoutWidth, setLayoutWidth] = useState(0);
+  const [pixelRatio, setPixelRatio] = useState(() => window.devicePixelRatio || 1);
   // Bumped when a bundled font finishes loading, so the swap from fallback face to real face
   // paints without waiting for the next document edit.
   const [fontsReady, setFontsReady] = useState(0);
@@ -176,6 +175,30 @@ export function DocumentCanvas({
   }, []);
 
   useEffect(() => {
+    // A window moved between displays changes devicePixelRatio without any React update. The
+    // resolution query only matches the current ratio, so re-register it after every change;
+    // otherwise the preview keeps a backing store sized for the old display until the next edit.
+    let disposed = false;
+    let media: MediaQueryList | null = null;
+    const listen = () => {
+      if (disposed || typeof window.matchMedia !== 'function') return;
+      media = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+      media.addEventListener('change', onChange);
+    };
+    const onChange = () => {
+      if (disposed) return;
+      media?.removeEventListener('change', onChange);
+      setPixelRatio(window.devicePixelRatio || 1);
+      listen();
+    };
+    listen();
+    return () => {
+      disposed = true;
+      media?.removeEventListener('change', onChange);
+    };
+  }, []);
+
+  useEffect(() => {
     // An occluded webview suspends rAF indefinitely (headless CI, backgrounded
     // window), so a timer backs it up -- whichever runs first does the pass.
     let ran = false;
@@ -188,7 +211,7 @@ export function DocumentCanvas({
         const scale = previewRasterScale(
           cssWidth,
           zoom,
-          window.devicePixelRatio || 1,
+          pixelRatio,
           deferredDocument.canvas.width,
           deferredDocument.canvas.height,
         );
@@ -209,7 +232,7 @@ export function DocumentCanvas({
       cancelAnimationFrame(frame);
       clearTimeout(fallback);
     };
-  }, [deferredDocument, fontsReady, layoutWidth, zoom]);
+  }, [deferredDocument, fontsReady, layoutWidth, pixelRatio, zoom]);
 
   const selectedElement = document.elements.find((element) => element.id === selectedElementId);
   const selectedFrame = selectedElementId ? frames[selectedElementId] : undefined;
@@ -279,7 +302,6 @@ export function DocumentCanvas({
       frame,
       transform: element.transform,
       pointerStart: pointInCanvas(event, rect),
-      rect,
       finish: onTransformEnd,
     };
     onTransformStart?.(element.id, handle ? gestureOf(handle) : 'move');
@@ -292,7 +314,8 @@ export function DocumentCanvas({
     // once per animation frame. High-rate mice and pens would otherwise run Immer, React and the
     // effect stack several times between two paints; the intermediate positions are never shown.
     pendingMoveRef.current = {
-      pointer: pointInCanvas(event, drag.rect),
+      clientX: event.clientX,
+      clientY: event.clientY,
       shiftKey: event.shiftKey,
     };
     if (moveFrameRef.current !== null) return;
@@ -302,7 +325,10 @@ export function DocumentCanvas({
       const pending = pendingMoveRef.current;
       pendingMoveRef.current = null;
       if (!current || !pending) return;
-      applyDrag(current, pending.pointer, pending.shiftKey);
+      // Read the artboard rectangle inside the frame so a resize, scroll or canvas pan/zoom since
+      // the pointer move still maps the pointer to the canvas point currently beneath it.
+      const rect = canvasRef.current?.getBoundingClientRect() ?? null;
+      applyDrag(current, pointInCanvas(pending, rect), pending.shiftKey);
     });
   };
 
@@ -316,12 +342,16 @@ export function DocumentCanvas({
     moveFrameRef.current = null;
     const pending = pendingMoveRef.current;
     pendingMoveRef.current = null;
-    // No explicit release: this only runs from pointerup and pointercancel, and the spec has the
-    // user agent release capture immediately after firing either of them.
+    // No explicit release: this only runs from pointerup, pointercancel or lostpointercapture,
+    // and the spec has the user agent release capture around the first two.
     dragRef.current = null;
-    // A pointerup can arrive before the queued frame ran; commit the release position rather
-    // than dropping the last few pixels of the drag.
-    if (applyPending && pending) applyDrag(drag, pending.pointer, pending.shiftKey);
+    // A pointerup or lost capture can arrive before the queued frame ran; map the release
+    // position through the current artboard rectangle rather than dropping it or using a stale
+    // rectangle from before a layout or viewport change.
+    if (applyPending && pending) {
+      const rect = canvasRef.current?.getBoundingClientRect() ?? null;
+      applyDrag(drag, pointInCanvas(pending, rect), pending.shiftKey);
+    }
     drag.finish?.();
   };
 
@@ -358,7 +388,7 @@ export function DocumentCanvas({
         onPointerMove={continueDrag}
         onPointerUp={(event) => endDrag(event, true)}
         onPointerCancel={(event) => endDrag(event, false)}
-        onLostPointerCapture={(event) => endDrag(event, false)}
+        onLostPointerCapture={(event) => endDrag(event, true)}
       />
       <svg
         className="selection-overlay"
