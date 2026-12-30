@@ -75,9 +75,24 @@ function freshDocument(): WordWarpDocument {
 }
 const initial = freshDocument();
 const store = createDocumentStore(initial);
-const presetIds = new Map<string, string>([
-  [initial.elements[0]!.effects[0]!.id, 'chrome-classic'],
-]);
+/**
+ * The style each layer came from, kept by the id of every effect that style installed rather
+ * than by layer or by the first effect. Undo brings back the effects of the style applied
+ * before, a layer keeps its style when its stack is reordered, and a copy that gives its
+ * effects new ids can carry the style over.
+ */
+const presetIds = new Map<string, string>();
+function rememberStyle(element: Element, presetId: string): void {
+  for (const effect of element.effects) presetIds.set(effect.id, presetId);
+}
+function styleOf(element: Element | undefined): string | null {
+  for (const effect of element?.effects ?? []) {
+    const presetId = presetIds.get(effect.id);
+    if (presetId) return presetId;
+  }
+  return null;
+}
+rememberStyle(initial.elements[0]!, 'chrome-classic');
 let selectedElementId: string | null = initial.elements[0]!.id;
 let revision = 0;
 let exporting = false;
@@ -128,7 +143,7 @@ function snapshot(): NativeState {
   view.duration = documentAnimationDuration(current.document);
   return {
     text: element?.type === 'text' ? element.text : '',
-    presetId: presetIds.get(element?.effects[0]?.id ?? '') ?? null,
+    presetId: styleOf(element),
     canUndo: current.past.length > 0,
     canRedo: current.future.length > 0,
     revision,
@@ -367,7 +382,7 @@ function dispatch(value: unknown): void {
             throw new Error('Select a text or stamp layer.');
           applyPresetToElement(e, preset, true);
           if (e.type === 'text') bundledFont(e);
-          if (e.effects[0]) presetIds.set(e.effects[0].id, preset.id);
+          rememberStyle(e, preset.id);
         });
         break;
       }
@@ -424,7 +439,12 @@ function dispatch(value: unknown): void {
           copy.name += ' copy';
           copy.transform.x += 24;
           copy.transform.y += 24;
-          copy.effects.forEach((e) => (e.id = createId()));
+          copy.effects = copy.effects.map((effect) => {
+            const fresh = { ...effect, id: createId() };
+            const style = presetIds.get(effect.id);
+            if (style) presetIds.set(fresh.id, style);
+            return fresh;
+          });
           copy.animations.forEach((a) => (a.id = createId()));
           selectedElementId = copy.id;
         }
@@ -578,8 +598,8 @@ function dispatch(value: unknown): void {
         selectedElementId = doc.elements[0]?.id ?? null;
         const presetId =
           command.type === 'newDocument' ? 'chrome-classic' : command.presetId;
-        if (presetId && getPreset(presetId) && doc.elements[0]?.effects[0])
-          presetIds.set(doc.elements[0].effects[0].id, presetId);
+        const first = doc.elements[0];
+        if (first && presetId && getPreset(presetId)) rememberStyle(first, presetId);
         store.getState().replaceDocument(doc);
         canvas.fit();
         postToHost({ type: 'restored', id: command.id });
@@ -622,8 +642,28 @@ function dispatch(value: unknown): void {
     });
   }
 }
+/**
+ * Undo, redo or a command can remove the selected layer. Nothing selected would empty the
+ * inspector after every Undo of an added or duplicated layer, so select the layer that sits
+ * where it was, preferring the one before it as Delete does.
+ */
+function keepSelection(before: WordWarpDocument, after: WordWarpDocument): void {
+  if (
+    selectedElementId === null ||
+    after.elements.some((element) => element.id === selectedElementId)
+  )
+    return;
+  const index = before.elements.findIndex(
+    (element) => element.id === selectedElementId,
+  );
+  selectedElementId =
+    after.elements[index - 1]?.id ?? after.elements[Math.max(index, 0)]?.id ?? null;
+}
 store.subscribe((current, previous) => {
-  if (current.document !== previous.document) revision += 1;
+  if (current.document !== previous.document) {
+    revision += 1;
+    keepSelection(previous.document, current.document);
+  }
   publish();
 });
 window.wordwarp = { dispatch };
