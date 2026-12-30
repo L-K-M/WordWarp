@@ -232,23 +232,65 @@ test('outlines the element box itself rather than a rectangle around it', async 
   }
 });
 
-test('reshapes perspective and path warps with yellow canvas handles', async ({ page }, testInfo) => {
+test('edits perspective and path warps with yellow canvas handles', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
   const object = page.getByRole('tabpanel', { name: 'Object', exact: true });
   await object.getByLabel('Warp type', { exact: true }).selectOption('perspective');
+  await expect(page.locator('.warp-handle')).toHaveCount(0);
+  await expect(page.locator('[data-handle="nw"]')).toHaveCount(1);
+  const canvasEdit = page.locator('.warp-edit-button');
+  await expect(canvasEdit).toContainText('Edit warp');
+  await canvasEdit.click();
   await expect(page.locator('.warp-handle')).toHaveCount(4);
+  await expect(page.locator('[data-handle="nw"]')).toHaveCount(0);
+  await expect(page.locator('[data-handle="rotate"]')).toHaveCount(1);
+
   const topLeftX = object.getByLabel('Top left X', { exact: true });
   await expect(topLeftX).toHaveValue('0');
   const corner = page.locator('[data-warp-handle="corner-0"]');
   const cornerBox = (await corner.boundingBox())!;
-  await page.mouse.move(cornerBox.x + cornerBox.width / 2, cornerBox.y + cornerBox.height / 2);
+  const centerX = cornerBox.x + cornerBox.width / 2;
+  const centerY = cornerBox.y + cornerBox.height / 2;
+  const grabX = centerX + 6;
+  const grabY = centerY + 6;
+  const reachable = await page.evaluate(([x, y]) => {
+    const hit = document.elementFromPoint(x, y);
+    return Boolean(hit?.closest('[data-warp-handle="corner-0"]'));
+  }, [centerX, centerY]);
+  expect(reachable).toBe(true);
+
+  // Pressing the edge of a handle and releasing without moving must not jump it or add history.
+  await page.mouse.move(grabX, grabY);
   await page.mouse.down();
-  await page.mouse.move(cornerBox.x + cornerBox.width / 2 + 50, cornerBox.y + cornerBox.height / 2 - 25, { steps: 8 });
+  await page.mouse.up();
+  await expect(topLeftX).toHaveValue('0');
+  // The only history before this was changing the warp type; one Undo must go back past that
+  // rather than consuming a no-op handle entry.
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(object.getByLabel('Warp type', { exact: true })).toHaveValue('none');
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(object.getByLabel('Warp type', { exact: true })).toHaveValue('perspective');
+
+  await page.mouse.move(grabX, grabY);
+  await page.mouse.down();
+  await page.mouse.move(grabX + 50, grabY - 25, { steps: 8 });
   await page.mouse.up();
   await expect(topLeftX).not.toHaveValue('0');
+  const draggedFromEdge = Number(await topLeftX.inputValue());
   await expect(page.locator('.render-error')).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(topLeftX).toHaveValue('0');
+
+  // Grabbing the exact centre gives the same warp value for the same pointer travel: the grab
+  // offset is kept instead of snapping the handle under the pointer on the first move.
+  await page.mouse.move(centerX, centerY);
+  await page.mouse.down();
+  await page.mouse.move(centerX + 50, centerY - 25, { steps: 8 });
+  await page.mouse.up();
+  const draggedFromCentre = Number(await topLeftX.inputValue());
+  expect(Math.abs(draggedFromCentre - draggedFromEdge)).toBeLessThan(0.02);
   await page.keyboard.press('ControlOrMeta+z');
   await expect(topLeftX).toHaveValue('0');
 
@@ -264,6 +306,19 @@ test('reshapes perspective and path warps with yellow canvas handles', async ({ 
   await expect(page.locator('.render-error')).toHaveCount(0);
   await page.keyboard.press('ControlOrMeta+z');
   await expect.poll(async () => Math.round((await control.boundingBox())!.x)).toBe(Math.round(before.x));
+
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.warp-handle')).toHaveCount(0);
+  await expect(canvasEdit).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('[data-handle="nw"]')).toHaveCount(1);
+
+  // Clicking beside the text ends warp editing too, leaving the usual canvas.
+  await canvasEdit.click();
+  await expect(page.locator('.warp-handle')).toHaveCount(4);
+  const canvasBox = (await page.locator('canvas').boundingBox())!;
+  await page.mouse.click(canvasBox.x + 6, canvasBox.y + canvasBox.height - 6);
+  await expect(page.locator('.warp-handle')).toHaveCount(0);
+  await expect(canvasEdit).toHaveCount(0);
 });
 
 test('resizes, slants and rotates the selection from its handles', async ({ page }, testInfo) => {

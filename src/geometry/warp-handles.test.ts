@@ -65,8 +65,11 @@ describe('warp handles', () => {
       'node-2',
     ]);
     expect(handles[1]).toMatchObject({ kind: 'path-control', controlKey: 'control', at: [0.25, 0] });
+    expect(handles[1]!.label).toBe('Move the curve control from path node 1');
     expect(handles[3]).toMatchObject({ kind: 'path-control', controlKey: 'control1', at: [0.6, 1] });
+    expect(handles[3]!.label).toBe('Move the outgoing curve control for path node 2');
     expect(handles[4]).toMatchObject({ kind: 'path-control', controlKey: 'control2', anchor: [1, 0.5] });
+    expect(handles[4]!.label).toBe('Move the incoming curve control for path node 3');
   });
 
   it('lists every point of a mesh', () => {

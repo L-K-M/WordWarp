@@ -2262,3 +2262,23 @@ button:disabled {
 .warp-handle:hover .warp-handle-glyph {
   fill: #fff;
 }
+
+.warp-edit-toggle {
+  width: 100%;
+  margin: 4px 0 8px;
+}
+
+.warp-edit-toggle.active {
+  box-shadow: 0 0 0 2px var(--cream), 0 4px 0 #7a5b00;
+}
+
+.warp-edit-button {
+  position: absolute;
+  z-index: 3;
+  white-space: nowrap;
+  pointer-events: all;
+}
+
+.warp-edit-button.active {
+  box-shadow: 0 0 0 2px var(--cream), 0 4px 0 #7a5b00;
+}

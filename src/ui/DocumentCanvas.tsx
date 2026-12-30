@@ -1,5 +1,6 @@
 import {
   useDeferredValue, useEffect, useLayoutEffect, useRef, useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 
@@ -38,6 +39,11 @@ interface DocumentCanvasProps {
   selectedElementId: string | null;
   /** The artboard's CSS scale, so handles keep one size on screen at any zoom. */
   zoom?: number;
+  /** Whether the selected text's warp handles are being edited on the canvas. */
+  warpEditing?: boolean;
+  /** Whether the selected text can enter warp editing when not playing or locked. */
+  canEditWarp?: boolean;
+  onToggleWarpEditing?: () => void;
   onSelect: (id: string | null) => void;
   onTransformStart?: (id: string, gesture: GestureKind) => void;
   onTransform?: (id: string, transform: Transform) => void;
@@ -71,6 +77,9 @@ interface WarpDragState {
   handle: WarpHandle;
   frame: ElementFrame;
   warp: WarpSpec;
+  /** Offset from the handle's center to where the pointer grabbed it, in warp coordinates. */
+  grabOffset: Point;
+  lastTarget: Point;
   finish: (() => void) | undefined;
 }
 
@@ -86,6 +95,9 @@ export function DocumentCanvas({
   document,
   selectedElementId,
   zoom = 1,
+  warpEditing = false,
+  canEditWarp = false,
+  onToggleWarpEditing,
   onSelect,
   onTransformStart,
   onTransform,
@@ -287,6 +299,8 @@ export function DocumentCanvas({
       !interactionEnabled || !frame || !frame.warpSpace || !canvas || !onWarp
       || element.type !== 'text' || element.locked || dragRef.current || warpDragRef.current
     ) return;
+    const grab = canvasPointToWarp(frame, canvasPoint(event));
+    if (!grab) return;
     event.stopPropagation();
     canvas.setPointerCapture(event.pointerId);
     warpDragRef.current = {
@@ -295,6 +309,8 @@ export function DocumentCanvas({
       handle,
       frame,
       warp: element.warp,
+      grabOffset: [grab[0] - handle.at[0], grab[1] - handle.at[1]],
+      lastTarget: [handle.at[0], handle.at[1]],
       finish: onWarpEnd,
     };
     onWarpStart?.(element.id, handle.label);
@@ -304,8 +320,18 @@ export function DocumentCanvas({
     const warpDrag = warpDragRef.current;
     if (warpDrag) {
       if (warpDrag.pointerId !== event.pointerId) return;
-      const at = canvasPointToWarp(warpDrag.frame, canvasPoint(event));
-      if (at) onWarp?.(warpDrag.elementId, moveWarpHandle(warpDrag.warp, warpDrag.handle, at));
+      const pointer = canvasPointToWarp(warpDrag.frame, canvasPoint(event));
+      if (!pointer) return;
+      const target: Point = [
+        pointer[0] - warpDrag.grabOffset[0],
+        pointer[1] - warpDrag.grabOffset[1],
+      ];
+      if (
+        Math.abs(target[0] - warpDrag.lastTarget[0]) < 1e-9 &&
+        Math.abs(target[1] - warpDrag.lastTarget[1]) < 1e-9
+      ) return;
+      warpDrag.lastTarget = target;
+      onWarp?.(warpDrag.elementId, moveWarpHandle(warpDrag.warp, warpDrag.handle, target));
       return;
     }
     const drag = dragRef.current;
@@ -345,6 +371,22 @@ export function DocumentCanvas({
   const boxAngle = corners
     ? (Math.atan2(corners[1][1] - corners[0][1], corners[1][0] - corners[0][0]) * 180) / Math.PI
     : 0;
+  const warpHandleItems = warpEditing && interactive && onWarp
+    && selectedElement?.type === 'text' && selectedFrame?.warpSpace && !selectedElement.locked
+    ? warpHandles(selectedElement.warp).map((handle) => ({
+      handle,
+      position: warpHandlePoint(selectedFrame, handle.at),
+    }))
+    : [];
+  // Dense meshes on a phone can put handles only a few CSS pixels apart. Shrink the hit squares
+  // below 24 px so neighbours never overlap and every handle keeps a point of its own; zooming
+  // the artboard grows them back to the comfortable size.
+  const warpHitCss = warpHandleItems.length > 1
+    ? Math.min(HANDLE_HIT_SIZE, Math.max(1.5, nearestPointGap(warpHandleItems.map((item) => item.position), unitsPerPixel) * 0.85))
+    : HANDLE_HIT_SIZE;
+  const warpButtonStyle = canEditWarp && selectedFrame && selectedElement?.type === 'text'
+    ? warpEditButtonStyle(selectedFrame, document.canvas.width, document.canvas.height)
+    : undefined;
 
   return (
     <div
@@ -389,7 +431,8 @@ export function DocumentCanvas({
         {interactive && selectedElement && selectedFrame && (
           <g className="selection-handles">
             {TRANSFORM_HANDLES
-              .filter((handle) => handleFits(selectedFrame, handle, unitsPerPixel))
+              .filter((handle) => (warpEditing ? handle.kind === 'rotate' : true)
+                && handleFits(selectedFrame, handle, unitsPerPixel))
               .map((handle) => (
                 <HandleGlyph
                   key={handle.id}
@@ -402,15 +445,16 @@ export function DocumentCanvas({
               ))}
           </g>
         )}
-        {interactionEnabled && onWarp && selectedElement?.type === 'text' && selectedFrame?.warpSpace
-          && !selectedElement.locked && (
+        {warpHandleItems.length > 0 && selectedElement?.type === 'text' && selectedFrame && (
           <g className="warp-handles">
-            {warpHandles(selectedElement.warp).map((handle) => (
+            {warpHandleItems.map(({ handle, position }) => (
               <WarpHandleGlyph
                 key={handle.id}
                 handle={handle}
                 frame={selectedFrame}
-                unitsPerPixel={unitsPerPixel}
+                position={position}
+                hitSize={warpHitCss * unitsPerPixel}
+                glyphSize={(handle.kind === 'path-control' ? 9 : 12) * unitsPerPixel}
                 boxAngle={boxAngle}
                 onGrab={(event) => beginWarpDrag(event, selectedElement, handle)}
               />
@@ -418,6 +462,18 @@ export function DocumentCanvas({
           </g>
         )}
       </svg>
+      {warpButtonStyle && onToggleWarpEditing && (
+        <button
+          type="button"
+          className={`warp-edit-button orb orb-xs ${warpEditing ? 'orb-sun active' : 'orb-aqua'}`}
+          style={warpButtonStyle}
+          aria-pressed={warpEditing}
+          title={warpEditing ? 'Finish editing warp' : 'Edit warp handles'}
+          onClick={onToggleWarpEditing}
+        >
+          Edit warp
+        </button>
+      )}
       <span className="renderer-badge">{backend === 'webgl2' ? 'WEBGL2' : '2D FALLBACK'}</span>
       {error && <span className="render-error">{error}</span>}
       {document.elements.length === 0 && <span className="empty-canvas-label">Add a text layer to begin</span>}
@@ -485,16 +541,25 @@ function HandleGlyph({ handle, frame, unitsPerPixel, boxAngle, onGrab }: HandleG
 interface WarpHandleGlyphProps {
   handle: WarpHandle;
   frame: ElementFrame;
-  unitsPerPixel: number;
+  position: Point;
+  hitSize: number;
+  glyphSize: number;
   boxAngle: number;
   onGrab: (event: ReactPointerEvent<SVGGElement>) => void;
 }
 
-function WarpHandleGlyph({ handle, frame, unitsPerPixel, boxAngle, onGrab }: WarpHandleGlyphProps) {
-  const position = warpHandlePoint(frame, handle.at);
+function WarpHandleGlyph({
+  handle,
+  frame,
+  position,
+  hitSize,
+  glyphSize,
+  boxAngle,
+  onGrab,
+}: WarpHandleGlyphProps) {
   const anchor = handle.anchor ? warpHandlePoint(frame, handle.anchor) : null;
-  const hit = HANDLE_HIT_SIZE * unitsPerPixel;
-  const size = (handle.kind === 'path-control' ? 9 : 12) * unitsPerPixel;
+  const hit = hitSize;
+  const size = Math.min(glyphSize, hitSize * 0.62);
   return (
     <>
       {anchor && (
@@ -531,6 +596,32 @@ function WarpHandleGlyph({ handle, frame, unitsPerPixel, boxAngle, onGrab }: War
       </g>
     </>
   );
+}
+
+function nearestPointGap(points: Point[], unitsPerPixel: number): number {
+  let minimum = Number.POSITIVE_INFINITY;
+  for (let first = 0; first < points.length; first += 1) {
+    for (let second = first + 1; second < points.length; second += 1) {
+      const gap = Math.hypot(points[first]![0] - points[second]![0], points[first]![1] - points[second]![1]) / unitsPerPixel;
+      if (gap < minimum) minimum = gap;
+    }
+  }
+  return Number.isFinite(minimum) ? minimum : HANDLE_HIT_SIZE;
+}
+
+function warpEditButtonStyle(frame: ElementFrame, width: number, height: number): CSSProperties {
+  const corners = frameCorners(frame);
+  const minX = Math.min(...corners.map((corner) => corner[0]));
+  const minY = Math.min(...corners.map((corner) => corner[1]));
+  // Sit above the box's top-left corner so the top-centre rotate handle and the yellow corners
+  // stay clear. Near the top edge, drop it below the box instead.
+  const left = Math.min(78, Math.max(4, (minX / width) * 100));
+  const top = Math.min(96, Math.max(4, (minY / height) * 100));
+  return {
+    left: `${left}%`,
+    top: `${top}%`,
+    transform: top < 16 ? 'translate(0, 10px)' : 'translate(0, calc(-100% - 12px))',
+  };
 }
 
 function handleSize(handle: Handle): number {

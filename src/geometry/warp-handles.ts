@@ -60,7 +60,7 @@ export function warpHandles(warp: WarpSpec): WarpHandle[] {
           anchor: [previous[0], previous[1]],
           commandIndex: index,
           controlKey: 'control',
-          label: `Move the curve control for path node ${index + 1}`,
+          label: `Move the curve control from path node ${index}`,
         });
         handles.push({
           id: `node-${index}`,
@@ -80,7 +80,7 @@ export function warpHandles(warp: WarpSpec): WarpHandle[] {
           anchor: [previous[0], previous[1]],
           commandIndex: index,
           controlKey: 'control1',
-          label: `Move the incoming curve control for path node ${index + 1}`,
+          label: `Move the outgoing curve control for path node ${index}`,
         });
         handles.push({
           id: `control2-${index}`,
@@ -89,7 +89,7 @@ export function warpHandles(warp: WarpSpec): WarpHandle[] {
           anchor: [command.point[0], command.point[1]],
           commandIndex: index,
           controlKey: 'control2',
-          label: `Move the outgoing curve control for path node ${index + 1}`,
+          label: `Move the incoming curve control for path node ${index + 1}`,
         });
         handles.push({
           id: `node-${index}`,
