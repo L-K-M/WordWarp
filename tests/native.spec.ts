@@ -77,7 +77,8 @@ test('boots the complete native preset catalog with no web controls, network dep
   await expect(page.locator('canvas')).toHaveCount(1);
   await expect(page.locator('input, textarea, select')).toHaveCount(0);
   expect(await page.evaluate(() => navigator.serviceWorker.getRegistrations().then((items) => items.length))).toBe(0);
-  expect(requests.every((url) => new URL(url).origin === 'http://127.0.0.1:4174')).toBe(true);
+  // The page's own origin, whichever port the preview server was given.
+  expect(requests.every((url) => new URL(url).origin === new URL(page.url()).origin)).toBe(true);
   expect(requests.some((url) => /(?:sw\.js|manifest\.webmanifest)/.test(url))).toBe(false);
   expect(await events(page, 'error')).toEqual([]);
 });
@@ -427,6 +428,76 @@ test('releases every touch after a pinch crosses the viewport and keeps gesture 
   await expect.poll(async () => (await currentState(page)).document.elements[0].transform.x).toBeGreaterThan(original.x);
   await dispatch(page, { type: 'undo' });
   expect((await currentState(page)).document.elements[0].transform).toEqual(original);
+  expect(await events(page, 'error')).toEqual([]);
+});
+
+/** The document canvas point that sits under a viewport point, from the laid-out artboard. */
+async function canvasPoint(page: Page, canvas: { width: number; height: number }, x: number, y: number): Promise<[number, number]> {
+  return page.evaluate<[number, number], [number, number, number, number]>(([clientX, clientY, width, height]) => {
+    const rect = document.querySelector('.render-artboard')!.getBoundingClientRect();
+    return [((clientX - rect.left) / rect.width) * width, ((clientY - rect.top) / rect.height) * height];
+  }, [x, y, canvas.width, canvas.height]);
+}
+
+/** The zoom the artboard is laid out at, read back after React has committed a new size. */
+async function displayedZoom(page: Page, canvasWidth: number): Promise<number> {
+  return page.locator('.render-artboard').evaluate<number, number>((element, width) => element.getBoundingClientRect().width / width, canvasWidth);
+}
+
+test('zooms toward the pointer and the pinch midpoint, and toward the centre for host zoom', async ({ page, browserName }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await launch(page);
+  await dispatch(page, { type: 'setText', text: 'Native' });
+  const { document } = await rendered(page);
+  const canvas = document.canvas;
+  // Fit leaves 36 px around the artboard on each side.
+  const fitted = Math.min((1280 - 72) / canvas.width, (900 - 72) / canvas.height);
+  const zoomNow = () => displayedZoom(page, canvas.width);
+  const viewport = (await page.locator('.native-viewport').boundingBox())!;
+  const anchor = { x: viewport.x + viewport.width * 0.3, y: viewport.y + viewport.height * 0.25 };
+  const artboard = page.locator('.native-artboard-position');
+  const artboardCentre = () => artboard.evaluate((element) => [parseFloat((element as HTMLElement).style.left), parseFloat((element as HTMLElement).style.top)]);
+
+  await dispatch(page, { type: 'setView', fit: true });
+  await expect.poll(zoomNow).toBeCloseTo(fitted, 5);
+  // Ctrl+wheel is the trackpad pinch on macOS, the zoom gesture on Linux.
+  const before = await canvasPoint(page, canvas, anchor.x, anchor.y);
+  await page.mouse.move(anchor.x, anchor.y);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -200);
+  await page.keyboard.up('Control');
+  await expect.poll(zoomNow).toBeGreaterThan(fitted * 4);
+  const after = await canvasPoint(page, canvas, anchor.x, anchor.y);
+  expect(Math.abs(after[0] - before[0])).toBeLessThan(canvas.width * 0.005);
+  expect(Math.abs(after[1] - before[1])).toBeLessThan(canvas.height * 0.005);
+
+  if (browserName === 'chromium') {
+    // A two-finger pinch keeps the point between the fingers fixed as well.
+    await dispatch(page, { type: 'setView', fit: true });
+    await expect.poll(zoomNow).toBeCloseTo(fitted, 5);
+    const pinch = { a: { id: 1, x: anchor.x - 60, y: anchor.y }, b: { id: 2, x: anchor.x + 60, y: anchor.y } };
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [pinch.a] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [pinch.a, pinch.b] });
+    const beforePinch = await canvasPoint(page, canvas, anchor.x, anchor.y);
+    pinch.a.x -= 40;
+    pinch.b.x += 40;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [pinch.a, pinch.b] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await cdp.detach();
+    await expect.poll(zoomNow).toBeGreaterThan(fitted * 1.2);
+    const afterPinch = await canvasPoint(page, canvas, anchor.x, anchor.y);
+    expect(Math.abs(afterPinch[0] - beforePinch[0])).toBeLessThan(canvas.width * 0.005);
+    expect(Math.abs(afterPinch[1] - beforePinch[1])).toBeLessThan(canvas.height * 0.005);
+  }
+
+  // Zoom chosen by the host (menu, toolbar, shortcuts) stays centred on the artboard.
+  await dispatch(page, { type: 'setView', fit: true });
+  await expect.poll(zoomNow).toBeCloseTo(fitted, 5);
+  const centre = await artboardCentre();
+  await dispatch(page, { type: 'setView', zoom: 0.5 });
+  await expect.poll(zoomNow).toBe(0.5);
+  expect(await artboardCentre()).toEqual(centre);
   expect(await events(page, 'error')).toEqual([]);
 });
 
