@@ -1,3 +1,4 @@
+import { exportFilename } from './filename';
 import { renderPngOnSurface, type RenderedPng } from './render-png';
 import { createId } from '../lib/id';
 import type { WordWarpDocument } from '../model/types';
@@ -17,7 +18,7 @@ export async function exportPng(document: WordWarpDocument, scale = 2): Promise<
   return {
     ...rendered,
     blob: new Blob([buffer], { type: 'image/png' }),
-    filename: `${safeFilename(document.name)}.png`,
+    filename: exportFilename(document, 'png'),
   };
 }
 
@@ -117,7 +118,3 @@ function documentCanvas(): HTMLCanvasElement {
   return canvas;
 }
 
-function safeFilename(name: string): string {
-  const cleaned = name.trim().replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '');
-  return cleaned || 'wordwarp';
-}

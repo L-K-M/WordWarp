@@ -3020,6 +3020,28 @@ button.project-open:disabled {
   background-size: 10px 10px;
 }
 
+.export-copy-symbol {
+  display: none;
+}
+
+/* On a phone the header action row is tight: the Copy action becomes its clipboard symbol
+   (named by aria-label and title) and the Export button drops its format word. The format-name
+   and export-star classes only exist when the two-row header is present. */
+@media (max-width: 740px) {
+  .export-copy-label {
+    display: none;
+  }
+
+  .export-copy-symbol {
+    display: inline;
+  }
+
+  .export-format-name,
+  .export-star {
+    display: none;
+  }
+}
+
 /* Werkhof UI 0.1.0 | Unlicense | Native controls for host-styled pages */
 @layer werkhof {
   :where(.wh-controls) :where(button, input, select, textarea, a[href], summary, [tabindex]):focus-visible {
