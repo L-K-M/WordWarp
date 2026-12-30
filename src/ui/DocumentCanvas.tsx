@@ -3,7 +3,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 
-import { containsPoint } from '../geometry/bounds';
+import { containsPoint, type Bounds } from '../geometry/bounds';
 import {
   dragHandle,
   dragMove,
@@ -19,6 +19,7 @@ import {
   type Handle,
 } from '../geometry/handles';
 import { applyMatrix, invertMatrix } from '../geometry/matrix';
+import { boundsFromPoints, snapMove, type SnapGuides } from '../geometry/snapping';
 import type { Element as DocumentElement, Point, Transform, WordWarpDocument } from '../model/types';
 import { PreviewRenderer } from '../render/preview';
 import { previewRasterScale } from '../render/preview-scale';
@@ -47,6 +48,9 @@ interface DragState {
   /** The handle being dragged, or `null` for a drag on the element body, which moves it. */
   handle: Handle | null;
   frame: ElementFrame;
+  /** Axis-aligned canvas bounds of the frame, and of other elements, for alignment snapping. */
+  snapBounds: Bounds;
+  snapTargets: Bounds[];
   transform: Transform;
   pointerStart: Point;
   /** Artboard rectangle in client coordinates, read once when the gesture opens. */
@@ -65,6 +69,8 @@ const SCALE_HANDLE_SIZE = 11;
 const ROTATE_HANDLE_SIZE = 13;
 const SKEW_HANDLE_SIZE = 11;
 const HANDLE_HIT_SIZE = 24;
+/** Alignment snapping reaches this many CSS pixels from a candidate line. */
+const SNAP_DISTANCE = 8;
 
 export function DocumentCanvas({
   document,
@@ -81,13 +87,14 @@ export function DocumentCanvas({
   const deferredDocument = useDeferredValue(document);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<DragState | null>(null);
-  const pendingMoveRef = useRef<{ pointer: Point; shiftKey: boolean } | null>(null);
+  const pendingMoveRef = useRef<{ pointer: Point; shiftKey: boolean; altKey: boolean } | null>(null);
   const moveFrameRef = useRef<number | null>(null);
   const renderedRef = useRef(onRendered);
   const rendererErrorRef = useRef(onRendererError);
   useLayoutEffect(() => { renderedRef.current = onRendered; }, [onRendered]);
   useLayoutEffect(() => { rendererErrorRef.current = onRendererError; }, [onRendererError]);
   const [frames, setFrames] = useState<Record<string, ElementFrame>>({});
+  const [guides, setGuides] = useState<SnapGuides | null>(null);
   const rendererRef = useRef<PreviewRenderer | null>(null);
   const [backend, setBackend] = useState<'webgl2' | 'canvas2d'>('canvas2d');
   const [error, setError] = useState<string | null>(null);
@@ -140,6 +147,7 @@ export function DocumentCanvas({
     const drag = dragRef.current;
     if (!drag) return;
     dragRef.current = null;
+    setGuides(null);
     drag.finish?.();
   }, []);
 
@@ -150,6 +158,7 @@ export function DocumentCanvas({
     pendingMoveRef.current = null;
     const drag = dragRef.current;
     dragRef.current = null;
+    setGuides(null);
     if (canvasRef.current?.hasPointerCapture(drag.pointerId)) canvasRef.current.releasePointerCapture(drag.pointerId);
     drag.finish?.();
   }, [interactionEnabled]);
@@ -232,17 +241,44 @@ export function DocumentCanvas({
   const canvasPoint = (event: { clientX: number; clientY: number }): Point =>
     pointInCanvas(event, canvasRef.current?.getBoundingClientRect() ?? null);
 
-  const applyDrag = (drag: DragState, pointer: Point, shiftKey: boolean) => {
+  const applyDrag = (drag: DragState, { pointer, shiftKey, altKey }: { pointer: Point; shiftKey: boolean; altKey: boolean }) => {
     const context: DragContext = {
       frame: drag.frame,
       transform: drag.transform,
       pointerStart: drag.pointerStart,
       constrain: shiftKey,
     };
-    onTransform?.(
-      drag.elementId,
-      drag.handle ? dragHandle(drag.handle, context, pointer) : dragMove(context, pointer),
-    );
+    let transform = drag.handle ? dragHandle(drag.handle, context, pointer) : dragMove(context, pointer);
+    let nextGuides: SnapGuides | null = null;
+    if (!drag.handle && !altKey) {
+      const proposed: Point = [transform.x - drag.transform.x, transform.y - drag.transform.y];
+      const snapped = snapMove(
+        drag.snapBounds,
+        proposed,
+        drag.snapTargets,
+        document.canvas.width,
+        document.canvas.height,
+        SNAP_DISTANCE * unitsPerPixel,
+      );
+      // Shift locks an axis to zero movement; snapping must not pull it off that axis.
+      const lockedX = context.constrain && proposed[0] === 0;
+      const lockedY = context.constrain && proposed[1] === 0;
+      const dx = lockedX ? proposed[0] : snapped.delta[0];
+      const dy = lockedY ? proposed[1] : snapped.delta[1];
+      transform = { ...drag.transform, x: drag.transform.x + dx, y: drag.transform.y + dy };
+      nextGuides = {
+        x: !lockedX || snapped.delta[0] === proposed[0] ? snapped.guides.x : null,
+        y: !lockedY || snapped.delta[1] === proposed[1] ? snapped.guides.y : null,
+      };
+      if (nextGuides.x === null && nextGuides.y === null) nextGuides = null;
+    }
+    setGuides((previous) => {
+      if (previous === nextGuides) return previous;
+      if (previous && nextGuides
+        && previous.x === nextGuides.x && previous.y === nextGuides.y) return previous;
+      return nextGuides;
+    });
+    onTransform?.(drag.elementId, transform);
   };
 
   const cancelScheduledMove = () => {
@@ -272,11 +308,17 @@ export function DocumentCanvas({
     // the guard above. Capturing here means the handles' lifetime stops mattering.
     canvas.setPointerCapture(event.pointerId);
     cancelScheduledMove();
+    const snapBounds = boundsFromPoints(frameCorners(frame));
+    const snapTargets = Object.entries(frames)
+      .filter(([id]) => id !== element.id)
+      .map(([, otherFrame]) => boundsFromPoints(frameCorners(otherFrame)));
     dragRef.current = {
       pointerId: event.pointerId,
       elementId: element.id,
       handle,
       frame,
+      snapBounds,
+      snapTargets,
       transform: element.transform,
       pointerStart: pointInCanvas(event, rect),
       rect,
@@ -294,6 +336,7 @@ export function DocumentCanvas({
     pendingMoveRef.current = {
       pointer: pointInCanvas(event, drag.rect),
       shiftKey: event.shiftKey,
+      altKey: event.altKey,
     };
     if (moveFrameRef.current !== null) return;
     moveFrameRef.current = requestAnimationFrame(() => {
@@ -302,7 +345,7 @@ export function DocumentCanvas({
       const pending = pendingMoveRef.current;
       pendingMoveRef.current = null;
       if (!current || !pending) return;
-      applyDrag(current, pending.pointer, pending.shiftKey);
+      applyDrag(current, pending);
     });
   };
 
@@ -321,7 +364,8 @@ export function DocumentCanvas({
     dragRef.current = null;
     // A pointerup can arrive before the queued frame ran; commit the release position rather
     // than dropping the last few pixels of the drag.
-    if (applyPending && pending) applyDrag(drag, pending.pointer, pending.shiftKey);
+    if (applyPending && pending) applyDrag(drag, pending);
+    setGuides(null);
     drag.finish?.();
   };
 
@@ -370,6 +414,24 @@ export function DocumentCanvas({
             <polygon className="selection-underlay" points={outline} />
             <polygon className="selection-outline" points={outline} />
           </>
+        )}
+        {guides?.x !== null && guides?.x !== undefined && (
+          <line
+            className="snap-guide"
+            x1={guides.x}
+            y1={0}
+            x2={guides.x}
+            y2={document.canvas.height}
+          />
+        )}
+        {guides?.y !== null && guides?.y !== undefined && (
+          <line
+            className="snap-guide"
+            x1={0}
+            y1={guides.y}
+            x2={document.canvas.width}
+            y2={guides.y}
+          />
         )}
         {interactive && selectedElement && selectedFrame && (
           <g className="selection-handles">
