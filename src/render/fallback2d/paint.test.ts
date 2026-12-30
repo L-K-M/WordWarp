@@ -71,6 +71,18 @@ describe('createPaintStyle gradient geometry', () => {
     createPaintStyle(context, gradientPaint({ angle: 90 }), wide);
     expect(rounded(created[1]!)).toEqual([0, 100, 1000, 100]);
   });
+  it('spans a wide word\'s projection for a ramp as well as a gradient', () => {
+    const wide: Bounds = { x: 0, y: 0, width: 1000, height: 200 };
+    const { context, created } = stubContext();
+    const rampPaint: Paint = { kind: 'ramp', rampId: 'chrome', angle: 180, variant: 1 };
+    const rounded = (gradient: StubGradient) => gradient.args.map((value) => Math.round(value) || 0);
+    createPaintStyle(context, rampPaint, wide);
+    // Vertical ramp: the run covers exactly the height, matching a vertical linear gradient.
+    expect(rounded(created[0]!)).toEqual([500, 0, 500, 200]);
+
+    createPaintStyle(context, { ...rampPaint, angle: 90 }, wide);
+    expect(rounded(created[1]!)).toEqual([0, 100, 1000, 100]);
+  });
 });
 
 describe('createPaintStyle gradient sampling', () => {
