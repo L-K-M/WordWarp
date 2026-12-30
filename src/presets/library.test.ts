@@ -15,7 +15,7 @@ function gradientFillPaint(presetId: string): Gradient | undefined {
 }
 
 /** Bump deliberately when a style is added or removed, so neither happens by accident. */
-const PRESET_COUNT = 125;
+const PRESET_COUNT = 132;
 
 describe('preset library', () => {
   it('ships every named style across the core and themed categories', () => {
@@ -30,6 +30,16 @@ describe('preset library', () => {
         'sweets', 'spooky', 'cosmic',
       ]),
     );
+  });
+
+  it('includes the later invitation, retro and period looks', () => {
+    const ids = BUILT_IN_PRESETS.map((preset) => preset.id);
+    for (const id of [
+      'champagne-hologram', 'velvet-rope', 'dial-up-portal', 'maximum-presentation',
+      'cd-rom-deluxe', 'mall-fountain', 'printer-jam',
+    ]) {
+      expect(ids, id).toContain(id);
+    }
   });
 
   it('offers every non-user category a tab in the picker', () => {

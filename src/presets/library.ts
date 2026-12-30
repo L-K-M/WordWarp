@@ -1186,6 +1186,83 @@ export const BUILT_IN_PRESETS: Preset[] = [
     bevel(24, 'pillow', 200), innerGlow('#ffffff', 10, 0.5), satin('#ffffff', 0.18),
     stroke(13, '#2b1b3f'), stroke(10, '#ffffff'),
   ], warp('textInflate', 0.7, 0.65), ['sticker', 'puffy', 'glossy', 'die-cut', 'scrapbook']),
+
+  // ## Later catalogue additions
+  //
+  // Invitations, logos and period pastiche that reuse the existing primitives. Every one carries
+  // an opaque or strongly tinted body with a readable edge so it still works on a transparent
+  // export as well as on a dark poster.
+  definePreset('champagne-hologram', 'Champagne Hologram', 'metallic', ['#fff8e3', '#f4d996', '#c49a4a', '#fff3c9'], [
+    // Pale gold angular foil with a fine grain that sparkles; the dark state edge keeps the light
+    // end of the sweep from vanishing into a pale ground.
+    shadow('#3a2a0c', 10, 12, 0.42),
+    fill(gradient(['#fffdf2', '#f6e1a6', '#fff6d6', '#d2aa5e', '#fff0bd', '#c59b4e', '#fff9e8'], 35, 'angular')),
+    bevel(10, 'inner', 165), innerGlow('#fff9e4', 9, 0.6), satin('#fff2cf', 0.25),
+    stroke(2, '#7a5a22'), texture('grain', 0.1),
+  ], none(), ['champagne', 'hologram', 'gold', 'pearl', 'wedding', 'invitation', 'logo', 'animated'], [
+    { id: 'champagne-sparkle', kind: 'sparkle', enabled: true, duration: 2.4, params: { amount: 16 }, seed: 118 },
+  ]),
+  definePreset('velvet-rope', 'Velvet Rope', 'metallic', ['#330815', '#a51d3e', '#e8b35a', '#ffd9a0'], [
+    // Burgundy satin with a warm gilded bevel and keyline; the bevel carries its own gold highlight
+    // so the lighting stays on the fabric rather than washing the whole face with the document light.
+    shadow('#120309', 10, 16, 0.55),
+    fill(gradient(['#8a1c38', '#b22447', '#5e0f24', '#2f0712'], 168)),
+    satin('#ffd9a0', 0.32),
+    Object.assign(bevel(9, 'inner', 175), {
+      highlight: { color: hexColor('#ffe4a8'), blendMode: 'screen', opacity: 0.65 },
+      shadow: { color: hexColor('#22050c'), blendMode: 'multiply', opacity: 0.55 },
+    }),
+    innerShadow('#1d040b', 4, 8, 0.55), texture('grain', 0.14),
+    stroke(2.5, '#d9aa55'),
+  ], none(), ['velvet', 'burgundy', 'gold', 'luxury', 'wedding', 'invitation', 'logo']),
+  definePreset('dial-up-portal', 'Dial-Up Portal', 'synthwave', ['#06151f', '#24d6ff', '#ff3fd0', '#d7fbff'], [
+    // Horizon-band cyan chrome between magenta and cyan blooms, with the scanline post rolling
+    // slowly across the face like a CRT receiving a connection.
+    glow('#ff3fd0', 28, 0.5), glow('#24d6ff', 16, 0.75),
+    fill(bandedGradient([
+      [0, '#07202e'], [0.2, '#0b6a8a'], [0.47, '#c9f7ff'], [0.52, '#0d3950'],
+      [0.78, '#2ba7c4'], [1, '#d7fbff'],
+    ], 168)),
+    bevel(7, 'inner', 135), stroke(2, '#06151f'),
+    post('scanlines', { amount: 0.18, period: 4 }, 0.45),
+  ], warp('textWave4', 0.38, 0.58), ['modem', 'dial-up', 'cyber', 'portal', 'neon', 'retro', 'animated'], [
+    { id: 'portal-roll', kind: 'scanlineRoll', enabled: true, duration: 4, params: {}, seed: 31 },
+  ]),
+  definePreset('maximum-presentation', 'Maximum Presentation', 'nineties', ['#fff1bd', '#f59c37', '#9b3037', '#481f33'], [
+    // Everything the school computer club wanted at once: Office fire ramp, tapered Stop warp,
+    // deep extrusion and a hard offset underlay, kept readable by the dark keyline.
+    shadow('#1a0a06', 14, 0, 1),
+    extrude(54, '#481f33', 90),
+    fill(ramp('fire')), bevel(8, 'inner', 140), innerGlow('#ffe6a0', 8, 0.35),
+    stroke(3, '#2b0a02'),
+  ], warp('textStop', 0.42, 0.55), ['office', 'wordart', 'maximal', 'fire', 'presentation', 'logo', 'title']),
+  definePreset('cd-rom-deluxe', 'CD-ROM Deluxe', 'y2k', ['#eafcff', '#c6a4ff', '#ff9ad8', '#9affdf'], [
+    // The iridescent disc face: a conic rainbow that slowly turns through hue, split at the rim
+    // with prism dispersion and held by a navy keyline.
+    shadow('#0a0a1c', 10, 10, 0.5),
+    fill(gradient(['#eafcff', '#c6a4ff', '#ff9ad8', '#9affdf', '#8fc7ff', '#eafcff'], 30, 'angular')),
+    bevel(12, 'inner', 190), innerGlow('#ffffff', 8, 0.6),
+    stroke(2, '#27305e'), dispersion(4, 0.65),
+  ], none(), ['cd', 'cd-rom', 'hologram', 'iridescent', 'y2k', 'chrome', 'animated'], [
+    { id: 'cd-hue', kind: 'hueCycle', enabled: true, duration: 5, params: {}, seed: 64 },
+  ]),
+  definePreset('mall-fountain', 'Mall Fountain', 'y2k', ['#e4f5f0', '#7aafb9', '#3c607e', '#ffffff'], [
+    // Calm-water ramp with a gentle specular sweep, a soft inner glint and a reflection of the
+    // polished surround; the dark blue edge keeps the pale water readable on light pages.
+    shadow('#123244', 10, 12, 0.4),
+    fill(ramp('calm-water')), bevel(8, 'inner', 150), innerGlow('#ffffff', 10, 0.5),
+    stroke(2, '#2c5a74'), reflection(0.4, 0.28),
+  ], none(), ['fountain', 'water', 'mall', 'calm', 'reflection', 'animated'], [
+    { id: 'fountain-sweep', kind: 'specularSweep', enabled: true, duration: 8, params: {}, seed: 12 },
+  ]),
+  definePreset('printer-jam', 'Printer Jam', 'texture', ['#f4f1e8', '#1a1a1a', '#ff3f7f', '#00b7c7'], [
+    // Ink on cream stock with a cyan plate out of register and horizontal glitch tears; the dark
+    // outline keeps the paper edge visible on transparency.
+    shadow('#111111', 7, 0, 1), inkPlate('#00b7c7', 5, 350, 0.75),
+    fill(solid('#f4f1e8')), stroke(2, '#111111'),
+    post('aberration', { amount: 2 }, 0.55), post('glitch', { amount: 0.22 }, 0.55),
+    post('grain', { amount: 0.18 }, 0.4),
+  ], none(), ['printer', 'misprint', 'glitch', 'zine', 'mono', 'retro']),
 ];
 
 /**
