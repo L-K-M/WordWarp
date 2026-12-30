@@ -27,6 +27,37 @@ test('picks a bundled display font and still exports a PNG', async ({ page }, te
   expect(download.suggestedFilename()).toMatch(/\.png$/);
 });
 
+test('first edit replaces the untouched starter text', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.goto('./');
+
+  const content = page.getByLabel('Content');
+  await expect(content).toHaveValue('WordWarp');
+  await content.click();
+  await page.keyboard.type('Mia turns 7!');
+
+  await expect(content).toHaveValue('Mia turns 7!');
+});
+
+test('restored text that matches the starter copy keeps normal editing', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.goto('./');
+
+  const content = page.getByLabel('Content');
+  await content.click();
+  await page.keyboard.type('temporary');
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.type('WordWarp');
+  await page.waitForTimeout(2200);
+  await page.reload();
+
+  await expect(content).toHaveValue('WordWarp');
+  await content.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' again');
+  await expect(content).toHaveValue('WordWarp again');
+});
+
 test('edits text, applies a preset, and exports transparent PNG', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
   await page.goto('./');
