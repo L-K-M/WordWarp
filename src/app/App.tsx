@@ -137,6 +137,7 @@ export function App() {
         if (restored) {
           replaceDocument(restored);
           selectElement(restored.elements[0]?.id ?? null);
+          clearStarterText();
         }
         if (shared) {
           await saveDocument(shared);
@@ -157,7 +158,7 @@ export function App() {
       autosaveRef.current?.stop();
       autosaveRef.current = null;
     };
-  }, [pushToast, replaceDocument, selectElement]);
+  }, [clearStarterText, pushToast, replaceDocument, selectElement]);
 
   useEffect(() => {
     if (!isHydrated) return;
@@ -179,6 +180,7 @@ export function App() {
           if (stopped) return;
           replaceDocument(shared);
           selectElement(shared.elements[0]?.id ?? null);
+          clearStarterText();
           await saveDocument(shared);
           if (stopped) return;
           clearShareFragment();
@@ -195,7 +197,7 @@ export function App() {
       stopped = true;
       window.removeEventListener('hashchange', importSharedDocument);
     };
-  }, [isHydrated, pushToast, replaceDocument, selectElement]);
+  }, [clearStarterText, isHydrated, pushToast, replaceDocument, selectElement]);
 
   useEffect(() => {
     const desktop = window.matchMedia('(min-width: 1051px)');
