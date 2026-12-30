@@ -2218,6 +2218,11 @@ button:disabled {
    (named by aria-label and title) and the Export button drops its format word. The format-name
    and export-star classes only exist when the two-row header is present. */
 @media (max-width: 740px) {
+  .export-copy-button {
+    min-width: 44px;
+    flex-shrink: 0;
+  }
+
   .export-copy-label {
     display: none;
   }
