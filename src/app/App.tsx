@@ -1406,7 +1406,7 @@ export function App() {
               <button
                 className="layer-main"
                 type="button"
-                aria-pressed={element.id === selectedElementId}
+                aria-current={element.id === selectedElementId ? 'true' : undefined}
                 onClick={() => selectElement(element.id)}
               >
                 <span className="layer-kind">{element.type === 'text' ? 'T' : 'S'}</span>
