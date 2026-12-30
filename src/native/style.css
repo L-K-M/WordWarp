@@ -29,6 +29,16 @@ body {
   position: absolute;
   transform: translate(-50%, -50%);
 }
+/* The shared canvas describes its keys to screen readers; the text must not lie over the artwork. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .artboard {
   position: relative;
   width: 100%;

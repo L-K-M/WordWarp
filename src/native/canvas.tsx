@@ -399,6 +399,7 @@ function NativeCanvas({
             onTransformStart={actions.begin}
             onTransform={actions.transform}
             onTransformEnd={actions.end}
+            keyboardHelp="Arrow keys move the selected layer by one pixel; Shift plus arrow keys move ten."
             onRendered={(width, height) =>
               postToHost({
                 type: 'rendered',

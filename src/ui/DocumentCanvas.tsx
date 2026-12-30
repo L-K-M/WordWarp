@@ -65,6 +65,8 @@ interface DocumentCanvasProps {
   onWarpStart?: (id: string, label: string) => void;
   onWarp?: (id: string, warp: WarpSpec) => void;
   onWarpEnd?: () => void;
+  /** What a screen reader says about the keys this canvas answers to. */
+  keyboardHelp?: string;
   interactionEnabled?: boolean;
   /** Shown as an action when the document has no elements yet. */
   onAddText?: () => void;
@@ -133,6 +135,9 @@ const SNAP_DISTANCE = 8;
 /** Touch pointers need the full 44 CSS px target even though the glyph itself stays small. */
 const COARSE_HANDLE_HIT_SIZE = 44;
 
+const KEYBOARD_HELP = 'Arrow keys move the selected layer by one pixel; Shift plus arrow keys move ten. '
+  + 'Enter edits the selected text. Delete removes it. Escape deselects.';
+
 export function DocumentCanvas({
   document,
   selectedElementId,
@@ -152,6 +157,7 @@ export function DocumentCanvas({
   onWarpStart,
   onWarp,
   onWarpEnd,
+  keyboardHelp = KEYBOARD_HELP,
   interactionEnabled = true,
   onAddText,
   onRendered,
@@ -973,10 +979,7 @@ export function DocumentCanvas({
           )}
         </div>
       )}
-      <span id="canvas-keyboard-help" className="sr-only">
-        Arrow keys move the selected layer by one pixel; Shift plus arrow keys move ten.
-        Enter edits the selected text. Delete removes it. Escape deselects.
-      </span>
+      <span id="canvas-keyboard-help" className="sr-only">{keyboardHelp}</span>
     </div>
   );
 }
