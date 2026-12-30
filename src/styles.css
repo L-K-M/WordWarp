@@ -1059,12 +1059,21 @@ button:disabled {
   max-width: 82%;
   justify-items: center;
   gap: 14px;
+
+  /* Opaque plate: the message sits on whatever background the document has, from the checkerboard
+     to Ink or Violet, so it cannot rely on a dark ink over an unknown colour. */
+  padding: 18px 24px;
+  border: 2px solid rgb(14 107 114 / 55%);
+  border-radius: 20px;
+  color: #2f3e46;
   text-align: center;
+  background: var(--cream);
+  box-shadow: 0 10px 26px rgb(0 0 0 / 28%);
   transform: translate(-50%, -50%);
 }
 
 .empty-canvas-label {
-  color: #46565e;
+  color: inherit;
   font-size: 17px;
   font-weight: 800;
 }
