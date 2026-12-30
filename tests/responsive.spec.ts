@@ -86,6 +86,23 @@ test.describe('responsive header and touch actions', () => {
       expect(box.height).toBeGreaterThanOrEqual(44);
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width + 0.5);
+
+      const smallTargets = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>('.topbar button, .topbar select, .topbar a')]
+          .filter((element) => {
+            const styles = getComputedStyle(element);
+            return styles.display !== 'none' && styles.visibility !== 'hidden' && element.getBoundingClientRect().width > 0;
+          })
+          .map((element) => {
+            const bounds = element.getBoundingClientRect();
+            return {
+              label: element.getAttribute('aria-label') || element.textContent?.trim() || element.tagName,
+              width: bounds.width,
+              height: bounds.height,
+            };
+          })
+          .filter((item) => item.width < 43.5 || item.height < 43.5));
+      expect(smallTargets, `header targets under 44px at ${width}px`).toEqual([]);
     }
   });
 

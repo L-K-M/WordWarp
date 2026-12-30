@@ -429,6 +429,7 @@ button:disabled {
   display: flex;
   align-items: center;
   width: max-content;
+  min-height: 44px;
   padding: 0;
   color: var(--cream);
   text-align: left;
@@ -2214,7 +2215,7 @@ button:disabled {
   }
 
   .topbar-actions .export-scale {
-    width: 42px;
+    width: 44px;
     padding-inline: 2px;
   }
 
