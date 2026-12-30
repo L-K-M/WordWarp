@@ -48,10 +48,10 @@ export function drawWarpedSurface(
       const sourceTopRight: Point = [u1 * source.width, v0 * source.height];
       const sourceBottomRight: Point = [u1 * source.width, v1 * source.height];
       const sourceBottomLeft: Point = [u0 * source.width, v1 * source.height];
-      const topLeft = toLocal(mapWarpPoint(u0, v0, warp), bounds);
-      const topRight = toLocal(mapWarpPoint(u1, v0, warp), bounds);
-      const bottomRight = toLocal(mapWarpPoint(u1, v1, warp), bounds);
-      const bottomLeft = toLocal(mapWarpPoint(u0, v1, warp), bounds);
+      const topLeft = toLocal(mapWarpPoint(u0, v0, warp, bounds.width, bounds.height), bounds);
+      const topRight = toLocal(mapWarpPoint(u1, v0, warp, bounds.width, bounds.height), bounds);
+      const bottomRight = toLocal(mapWarpPoint(u1, v1, warp, bounds.width, bounds.height), bounds);
+      const bottomLeft = toLocal(mapWarpPoint(u0, v1, warp, bounds.width, bounds.height), bounds);
       drawImageTriangle(context, source, [sourceTopLeft, sourceTopRight, sourceBottomRight], [topLeft, topRight, bottomRight], bleed);
       drawImageTriangle(context, source, [sourceTopLeft, sourceBottomRight, sourceBottomLeft], [topLeft, bottomRight, bottomLeft], bleed);
     }
@@ -74,7 +74,7 @@ export function getWarpedBounds(bounds: Bounds, warp: WarpSpec): Bounds {
   const points: Point[] = [];
   for (let row = 0; row <= 12; row += 1) {
     for (let column = 0; column <= 24; column += 1) {
-      points.push(toLocal(mapWarpPoint(column / 24, row / 12, warp), bounds));
+      points.push(toLocal(mapWarpPoint(column / 24, row / 12, warp, bounds.width, bounds.height), bounds));
     }
   }
   return boundsFromPoints(points.filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y)));
