@@ -2,6 +2,7 @@ import { expandBounds, roundOutBounds, unionBounds, type Bounds } from '../geome
 import type { TextContext } from '../text/layout';
 import type { Effect, WordWarpDocument } from '../model/types';
 import { effectContributesPixels, effectStackReach, measureElement } from '../render/fallback2d/renderer';
+import { CANVAS_AREA_LIMIT, CANVAS_SIDE_LIMIT } from '../render/surface';
 
 export function getExportBounds(document: WordWarpDocument, context: TextContext): Bounds {
   const fullCanvas: Bounds = { x: 0, y: 0, width: document.canvas.width, height: document.canvas.height };
@@ -51,7 +52,7 @@ export function validateExportSize(bounds: Bounds, scale: number): { width: numb
   const width = Math.ceil(bounds.width * scale);
   const height = Math.ceil(bounds.height * scale);
   if (!Number.isFinite(scale) || scale <= 0) throw new Error('Export scale must be positive');
-  if (width > 16384 || height > 16384 || width * height > 67_108_864) {
+  if (width > CANVAS_SIDE_LIMIT || height > CANVAS_SIDE_LIMIT || width * height > CANVAS_AREA_LIMIT) {
     throw new Error('This export exceeds the current single-canvas limit');
   }
   return { width, height };

@@ -1,4 +1,4 @@
-import { elementMatrix, transformBounds, type Matrix } from '../../geometry/matrix';
+import { elementMatrix, invertMatrix, transformBounds, type Matrix } from '../../geometry/matrix';
 import { layoutText, type LaidOutText, type TextContext } from '../../text/layout';
 import type {
   BlendMode, Effect, Element, FillEffect, PathData, ShapeElement, TextElement, WordWarpDocument,
@@ -7,9 +7,10 @@ import { expandBounds, intersectBounds, roundOutBounds, unionBounds, type Bounds
 import type { RenderResult, RenderViewport } from '../contracts';
 import { PIXELATE_DEFAULT_SIZE, renderEffectStack, textureOverlayReach } from '../effects/cpu-effects';
 import { shapeOutline } from '../../geometry/stamps';
-import { createCanvasSurface, get2dContext, type CanvasSurface } from '../surface';
+import { CANVAS_AREA_LIMIT, CANVAS_SIDE_LIMIT, createCanvasSurface, get2dContext, type CanvasSurface } from '../surface';
 import { createPaintStyle } from './paint';
-import { drawWarpedSurface, getWarpedInkBounds } from './warp';
+import { rasterWindow } from './raster-window';
+import { drawWarpedSurface, getWarpedInkBounds, isIdentityWarp } from './warp';
 
 export interface Render2dOptions {
   scale?: number;
@@ -132,6 +133,9 @@ function drawTextElement(
       height: sourceHeight / pixelScaleY,
     }
     : layout.bounds;
+  const window = isIdentityWarp(element.warp)
+    ? oversizedSourceWindow(sourceBounds, pixelScaleX, pixelScaleY, matrix, renderBounds)
+    : null;
   const fills = element.effects.filter(
     (effect): effect is FillEffect => effect.enabled && effect.kind === 'fill',
   );
@@ -160,16 +164,16 @@ function drawTextElement(
     }
   };
 
-  const source = createCanvasSurface(sourceWidth, sourceHeight);
+  const source = createCanvasSurface(window?.pixelWidth ?? sourceWidth, window?.pixelHeight ?? sourceHeight);
   paintSurface(
     source,
     pixelScaleX,
     pixelScaleY,
-    offsetX - layout.bounds.x * pixelScaleX,
-    offsetY - layout.bounds.y * pixelScaleY,
+    offsetX - layout.bounds.x * pixelScaleX - (window?.offsetX ?? 0),
+    offsetY - layout.bounds.y * pixelScaleY - (window?.offsetY ?? 0),
   );
   let legacySource = source;
-  if (hasExtension) {
+  if (hasExtension && !window) {
     // The legacy surface is painted with the exact old transform and dimensions. Keeping it
     // separate lets old mesh cells reproduce origin/main bit for bit, while the extended surface
     // only feeds the overhang cells outside the legacy layout box.
@@ -189,7 +193,11 @@ function drawTextElement(
   const faceContext = get2dContext(face);
   faceContext.setTransform(scale, 0, 0, scale, -renderBounds.x * scale, -renderBounds.y * scale);
   applyCanvasMatrix(faceContext, matrix);
-  drawWarpedSurface(faceContext, source, layout.bounds, element.warp, sourceBounds, legacySource);
+  if (window) {
+    faceContext.drawImage(source, window.bounds.x, window.bounds.y, window.bounds.width, window.bounds.height);
+  } else {
+    drawWarpedSurface(faceContext, source, layout.bounds, element.warp, sourceBounds, legacySource);
+  }
   compositeFace(context, element, face, {
     scale, viewport, effectViewport, globalLight, renderBounds, fullRenderBounds,
   });
@@ -212,6 +220,66 @@ interface CompositeOptions {
   globalLight: { angle: number; altitude: number };
   renderBounds: Bounds;
   fullRenderBounds: Bounds;
+}
+
+/** The slice of an oversized text source that is drawn: where it lies, and its pixels. */
+interface SourceWindow {
+  bounds: Bounds;
+  pixelWidth: number;
+  pixelHeight: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+/**
+ * The part of an unwarped text that has to be rasterised for the visible output, or `null` when the
+ * whole source fits a canvas.
+ *
+ * Within the conservative canvas limits the complete source is drawn exactly as it always was, so
+ * ordinary documents keep their pixels. Above them a full source fails or costs tens of millions of
+ * pixels although only a small slice reaches the output.
+ *
+ * `renderBounds` is what the face covers, including the margin the effects read, so nothing outside
+ * it can contribute. The box around the rotated or skewed rectangle keeps extra text and never drops
+ * any. The slice lies on the pixel grid of the full source. A matrix without an inverse draws nothing
+ * but a line and keeps the full source.
+ */
+function oversizedSourceWindow(
+  sourceBounds: Bounds,
+  scaleX: number,
+  scaleY: number,
+  matrix: Matrix,
+  renderBounds: Bounds,
+): SourceWindow | null {
+  const inverse = invertMatrix(matrix);
+  if (!inverse) return null;
+  const visible = transformBounds(expandBounds(renderBounds, 2), inverse);
+  const pixels = rasterWindow({
+    width: sourceBounds.width,
+    height: sourceBounds.height,
+    scaleX,
+    scaleY,
+    visible: {
+      x: visible.x - sourceBounds.x,
+      y: visible.y - sourceBounds.y,
+      width: visible.width,
+      height: visible.height,
+    },
+    limits: { side: CANVAS_SIDE_LIMIT, area: CANVAS_AREA_LIMIT },
+  });
+  if (!pixels.clipped) return null;
+  return {
+    bounds: {
+      x: sourceBounds.x + pixels.offsetX / scaleX,
+      y: sourceBounds.y + pixels.offsetY / scaleY,
+      width: pixels.width / scaleX,
+      height: pixels.height / scaleY,
+    },
+    pixelWidth: pixels.width,
+    pixelHeight: pixels.height,
+    offsetX: pixels.offsetX,
+    offsetY: pixels.offsetY,
+  };
 }
 
 /**
