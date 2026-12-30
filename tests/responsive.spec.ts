@@ -50,6 +50,45 @@ test.describe('responsive header and touch actions', () => {
     }
   });
 
+  test('keeps format, resolution and Export grouped together at narrow desktop and tablet widths', async ({ page }) => {
+    for (const [width, height] of [[768, 1024], [1024, 768], [1050, 800]] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto('./');
+      await expect(page.getByRole('button', { name: /Export PNG/ })).toBeVisible();
+      const boxes = await page.evaluate(() => {
+        const box = (selector: string) => {
+          const node = document.querySelector(selector);
+          if (!node) throw new Error(`Missing ${selector}`);
+          const bounds = node.getBoundingClientRect();
+          return { left: bounds.left, right: bounds.right };
+        };
+        return {
+          format: box('.export-format:not(.export-scale)'),
+          scale: box('.export-scale'),
+          exportButton: box('.export-button'),
+        };
+      });
+      expect(boxes.scale.left - boxes.format.right, `format to resolution gap at ${width}`).toBeLessThanOrEqual(12);
+      expect(boxes.scale.left, `format overlaps resolution at ${width}`).toBeGreaterThanOrEqual(boxes.format.right);
+      expect(boxes.exportButton.left - boxes.scale.right, `resolution to Export gap at ${width}`).toBeLessThanOrEqual(12);
+      expect(boxes.exportButton.left, `resolution overlaps Export at ${width}`).toBeGreaterThanOrEqual(boxes.scale.right);
+    }
+  });
+
+  test('groups the document actions in the header for narrow rows', async ({ page }) => {
+    for (const width of [360, 390, 768]) {
+      await page.setViewportSize({ width, height: 760 });
+      await page.goto('./');
+      const share = page.locator('.document-actions .share-button');
+      await expect(share).toBeVisible();
+      const box = (await share.boundingBox())!;
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width + 0.5);
+    }
+  });
+
   test('keeps undo, redo and delete reachable on a phone', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('./');
