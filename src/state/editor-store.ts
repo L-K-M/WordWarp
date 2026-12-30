@@ -2,6 +2,7 @@ import { create } from 'zustand';
 
 import { clampZoom, type ViewportPan } from '../geometry/viewport';
 import { documentStore } from './document-store';
+import { SelectionTracker } from './selection';
 
 type ViewportMode = 'mobile' | 'tablet' | 'desktop';
 
@@ -118,8 +119,11 @@ interface EditorState {
   stepPresetSize: (direction: -1 | 1) => void;
 }
 
+// Kept beside the state so that it can follow the document when the document changes on its own.
+const selection = new SelectionTracker(documentStore.getState().document.elements[0]?.id ?? null);
+
 export const useEditorStore = create<EditorState>((set) => ({
-  selectedElementId: documentStore.getState().document.elements[0]?.id ?? null,
+  selectedElementId: selection.id,
   zoom: 1,
   pan: { x: 0, y: 0 },
   leftPanelOpen: initialViewportMode === 'desktop',
@@ -129,7 +133,10 @@ export const useEditorStore = create<EditorState>((set) => ({
   presetSizeStep: clampPresetSizeStep(
     readStoredNumber(PRESET_SIZE_KEY) ?? defaultPresetSizeStep(viewportWidth()),
   ),
-  selectElement: (selectedElementId) => set({ selectedElementId }),
+  selectElement: (selectedElementId) => {
+    selection.select(selectedElementId);
+    set({ selectedElementId });
+  },
   setZoom: (zoom) => set({ zoom: clampZoom(zoom) }),
   setZoomPan: (zoom, pan) => set({ zoom: clampZoom(zoom), pan }),
   setPan: (x, y) => set({ pan: { x: Number.isFinite(x) ? x : 0, y: Number.isFinite(y) ? y : 0 } }),
@@ -179,6 +186,16 @@ export const useEditorStore = create<EditorState>((set) => ({
     return { presetSizeStep };
   }),
 }));
+
+// Undo, Redo and a replaced document change the document without going through the editor store.
+// Left alone, the selection then names a layer that is gone: the inspector empties and the layer
+// commands do nothing. The tracker moves it to the layer in its place, and back to it on Redo.
+documentStore.subscribe((current, previous) => {
+  if (current.document === previous.document) return;
+  const selectedElementId = selection.documentChanged(previous.document, current.document);
+  if (selectedElementId !== useEditorStore.getState().selectedElementId)
+    useEditorStore.setState({ selectedElementId });
+});
 
 function viewportMode(width: number): ViewportMode {
   if (width <= 740) return 'mobile';

@@ -520,6 +520,34 @@ test('tablet panels replace each other and applying a style reveals the canvas',
   await expect(presetToggle).toBeFocused();
 });
 
+test('keeps a layer selected after Undo removes it, and selects it again after Redo', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.goto('./');
+  const selected = page.locator('.layer-item.selected');
+  await expect(selected).toContainText('WordWarp');
+  const deleteButton = page.getByRole('button', { name: 'Delete selected layer' });
+
+  await page.getByRole('button', { name: 'Duplicate selected layer' }).click();
+  await expect(selected).toContainText('copy');
+  await page.keyboard.press('Control+z');
+  // The layer the copy was made from takes over, so the inspector and the layer buttons act on it.
+  await expect(selected).toContainText('WordWarp');
+  await expect(selected).not.toContainText('copy');
+  await expect(page.getByText('NO GOO SELECTED')).toHaveCount(0);
+  await page.keyboard.press('Control+Shift+z');
+  // Redo restores the state before the Undo, the selection included.
+  await expect(selected).toContainText('copy');
+
+  await page.getByRole('button', { name: 'Add text layer' }).click();
+  await expect(selected).toContainText(/Text \d/);
+  await page.keyboard.press('Control+z');
+  await expect(selected).toContainText('copy');
+  // The buttons never point at a layer that is gone: Delete removes the copy, not nothing.
+  await deleteButton.click();
+  await expect(page.locator('.layer-item')).toHaveCount(1);
+  await expect(selected).toContainText('WordWarp');
+});
+
 test('ignores canvas shortcuts on a focused button while preserving undo and redo', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
   await page.goto('./');

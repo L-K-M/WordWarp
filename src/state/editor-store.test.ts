@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { createDefaultTextElement } from '../model/defaults';
+import { documentStore } from './document-store';
 import {
   clampPresetSizeStep,
   clampRackPreference,
@@ -175,5 +177,31 @@ describe('preview size', () => {
     expect(defaultPresetSizeStep(390)).toBe(1);
     expect(defaultPresetSizeStep(320)).toBe(0);
     expect(defaultPresetSizeStep(768)).toBe(DEFAULT_PRESET_SIZE_STEP);
+  });
+});
+
+describe('selection after Undo', () => {
+  it('selects the layer in its place when Undo removes the selected one, and the layer again after Redo', () => {
+    const original = documentStore.getState().document;
+    const first = createDefaultTextElement();
+    const added = createDefaultTextElement();
+    try {
+      documentStore.getState().replaceDocument({ ...original, elements: [first] });
+      useEditorStore.getState().selectElement(first.id);
+      documentStore.getState().updateDocument('Add text', (draft) => {
+        draft.elements.push(added);
+      });
+      useEditorStore.getState().selectElement(added.id);
+
+      documentStore.getState().undo();
+      // Not the id of a layer that is gone: the layer commands keep working on a real layer.
+      expect(useEditorStore.getState().selectedElementId).toBe(first.id);
+
+      documentStore.getState().redo();
+      expect(useEditorStore.getState().selectedElementId).toBe(added.id);
+    } finally {
+      documentStore.getState().replaceDocument(original);
+      useEditorStore.getState().selectElement(original.elements[0]?.id ?? null);
+    }
   });
 });

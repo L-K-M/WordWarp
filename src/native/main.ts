@@ -35,6 +35,7 @@ import {
   createDocumentStore,
   type DocumentRecipe,
 } from '../state/document-store';
+import { SelectionTracker } from '../state/selection';
 import {
   ensureFontsForDocument,
   getFontCatalogEntry,
@@ -75,10 +76,25 @@ function freshDocument(): WordWarpDocument {
 }
 const initial = freshDocument();
 const store = createDocumentStore(initial);
-const presetIds = new Map<string, string>([
-  [initial.elements[0]!.effects[0]!.id, 'chrome-classic'],
-]);
-let selectedElementId: string | null = initial.elements[0]!.id;
+/**
+ * The style each layer came from, kept by the id of every effect that style installed rather
+ * than by layer or by the first effect. Undo brings back the effects of the style applied
+ * before, a layer keeps its style when its stack is reordered, and a copy that gives its
+ * effects new ids can carry the style over.
+ */
+const presetIds = new Map<string, string>();
+function rememberStyle(element: Element, presetId: string): void {
+  for (const effect of element.effects) presetIds.set(effect.id, presetId);
+}
+function styleOf(element: Element | undefined): string | null {
+  for (const effect of element?.effects ?? []) {
+    const presetId = presetIds.get(effect.id);
+    if (presetId) return presetId;
+  }
+  return null;
+}
+rememberStyle(initial.elements[0]!, 'chrome-classic');
+const selection = new SelectionTracker(initial.elements[0]!.id);
 let revision = 0;
 let exporting = false;
 const view: NativeView = {
@@ -109,7 +125,7 @@ const label = (value: string) =>
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/^./, (s) => s.toUpperCase());
 function selected(doc = store.getState().document): Element {
-  const element = doc.elements.find((item) => item.id === selectedElementId);
+  const element = doc.elements.find((item) => item.id === selection.id);
   if (!element) throw new Error('Select a layer first.');
   return element;
 }
@@ -120,15 +136,14 @@ function editable(doc: WordWarpDocument): Element {
 }
 function snapshot(): NativeState {
   const current = store.getState();
-  if (!current.document.elements.some((e) => e.id === selectedElementId))
-    selectedElementId = null;
+  const selectedElementId = selection.id;
   const element = current.document.elements.find(
     (e) => e.id === selectedElementId,
   );
   view.duration = documentAnimationDuration(current.document);
   return {
     text: element?.type === 'text' ? element.text : '',
-    presetId: presetIds.get(element?.effects[0]?.id ?? '') ?? null,
+    presetId: styleOf(element),
     canUndo: current.past.length > 0,
     canRedo: current.future.length > 0,
     revision,
@@ -154,7 +169,7 @@ function publish(): void {
 function draw(): void {
   canvas.update({
     document: store.getState().document,
-    selectedElementId,
+    selectedElementId: selection.id,
     revision,
     view: { ...view },
   });
@@ -186,8 +201,8 @@ function edit(title: string, recipe: DocumentRecipe, mergeKey?: string): void {
 const canvas = mountCanvas({
   command: dispatch,
   select: (id) => {
-    if (id !== selectedElementId) {
-      selectedElementId = id;
+    if (id !== selection.id) {
+      selection.select(id);
       publish();
     }
   },
@@ -355,7 +370,7 @@ function dispatch(value: unknown): void {
             if (e.type !== 'text') throw new Error('Select a text layer.');
             e.text = command.text;
           },
-          'native-text:' + selectedElementId,
+          'native-text:' + selection.id,
         );
         break;
       case 'setPreset': {
@@ -367,7 +382,7 @@ function dispatch(value: unknown): void {
             throw new Error('Select a text or stamp layer.');
           applyPresetToElement(e, preset, true);
           if (e.type === 'text') bundledFont(e);
-          if (e.effects[0]) presetIds.set(e.effects[0].id, preset.id);
+          rememberStyle(e, preset.id);
         });
         break;
       }
@@ -379,7 +394,7 @@ function dispatch(value: unknown): void {
             .document.elements.some((e) => e.id === command.elementId)
         )
           throw new Error('That layer no longer exists.');
-        selectedElementId = command.elementId;
+        selection.select(command.elementId);
         publish();
         break;
       case 'addText':
@@ -404,7 +419,7 @@ function dispatch(value: unknown): void {
           e.transform.x = doc.canvas.width / 2;
           e.transform.y = doc.canvas.height / 2;
         }
-        selectedElementId = e.id;
+        selection.select(e.id);
         edit('Add ' + (e.type === 'text' ? 'text' : e.name), (draft) => {
           draft.elements.push(e);
         });
@@ -424,15 +439,22 @@ function dispatch(value: unknown): void {
           copy.name += ' copy';
           copy.transform.x += 24;
           copy.transform.y += 24;
+          const styles = copy.effects.map((effect) => presetIds.get(effect.id));
           copy.effects.forEach((e) => (e.id = createId()));
           copy.animations.forEach((a) => (a.id = createId()));
-          selectedElementId = copy.id;
+          // The copy wears the same style; only the ids of its effects are new.
+          copy.effects.forEach((effect, index) => {
+            const style = styles[index];
+            if (style) presetIds.set(effect.id, style);
+          });
+          selection.select(copy.id);
         }
-        if (command.action === 'delete' && selectedElementId === source.id) {
+        if (command.action === 'delete' && selection.id === source.id) {
           const layers = store.getState().document.elements;
           const index = layers.indexOf(source);
-          selectedElementId =
-            layers[index - 1]?.id ?? layers[index + 1]?.id ?? null;
+          selection.select(
+            layers[index - 1]?.id ?? layers[index + 1]?.id ?? null,
+          );
         }
         edit(label(command.action) + ' layer', (doc) => {
           const index = doc.elements.findIndex(
@@ -459,7 +481,7 @@ function dispatch(value: unknown): void {
       case 'setField': {
         const field = resolveInspectorField(
           store.getState().document,
-          selectedElementId,
+          selection.id,
           command.fieldId,
         );
         if (
@@ -472,7 +494,7 @@ function dispatch(value: unknown): void {
           (doc) =>
             applyInspectorValue(
               doc,
-              selectedElementId,
+              selection.id,
               command.fieldId,
               command.value,
             ),
@@ -484,13 +506,13 @@ function dispatch(value: unknown): void {
         if (
           resolveInspectorAction(
             store.getState().document,
-            selectedElementId,
+            selection.id,
             command.actionId,
           ).path[0] === 'elements'
         )
           editable(store.getState().document);
         edit('Edit inspector', (doc) =>
-          applyInspectorAction(doc, selectedElementId, command.actionId),
+          applyInspectorAction(doc, selection.id, command.actionId),
         );
         break;
       case 'effect':
@@ -549,7 +571,7 @@ function dispatch(value: unknown): void {
             e.transform.x += command.dx;
             e.transform.y += command.dy;
           },
-          'nudge:' + selectedElementId,
+          'nudge:' + selection.id,
         );
         break;
       case 'undo':
@@ -575,11 +597,11 @@ function dispatch(value: unknown): void {
             : validateNativeDocument(command.document);
         stopPlayback();
         presetIds.clear();
-        selectedElementId = doc.elements[0]?.id ?? null;
+        selection.select(doc.elements[0]?.id ?? null);
         const presetId =
           command.type === 'newDocument' ? 'chrome-classic' : command.presetId;
-        if (presetId && getPreset(presetId) && doc.elements[0]?.effects[0])
-          presetIds.set(doc.elements[0].effects[0].id, presetId);
+        const first = doc.elements[0];
+        if (first && presetId && getPreset(presetId)) rememberStyle(first, presetId);
         store.getState().replaceDocument(doc);
         canvas.fit();
         postToHost({ type: 'restored', id: command.id });
@@ -623,7 +645,12 @@ function dispatch(value: unknown): void {
   }
 }
 store.subscribe((current, previous) => {
-  if (current.document !== previous.document) revision += 1;
+  if (current.document !== previous.document) {
+    revision += 1;
+    // Undo or redo can remove the selected layer. The selection follows to the one in its
+    // place and back, as it does in the web editor.
+    selection.documentChanged(previous.document, current.document);
+  }
   publish();
 });
 window.wordwarp = { dispatch };

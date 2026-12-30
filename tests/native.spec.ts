@@ -247,6 +247,67 @@ test('manages text and stamp layers with locks, stable identities, ordering, and
   expect((await rendered(page)).text).toBe('Second layer');
 });
 
+test('keeps the selected layer and its style through Duplicate, effect order changes, Undo and Redo', async ({ page }) => {
+  await launch(page);
+  const sourceId = (await currentState(page)).selectedElementId!;
+  await dispatch(page, { type: 'setPreset', presetId: 'gold-bar' });
+
+  // A duplicate has the same style, so the style list names it there too.
+  await dispatch(page, { type: 'layer', action: 'duplicate', elementId: sourceId });
+  let state = await currentState(page);
+  const copyId = state.selectedElementId!;
+  expect(state.presetId).toBe('gold-bar');
+  const firstEffect = state.document.elements.at(-1)!.effects[0];
+
+  // Moving the back-most effect toward the front does not make the style unknown.
+  await dispatch(page, { type: 'effect', action: 'up', effectId: firstEffect.id });
+  state = await currentState(page);
+  expect(state.document.elements.at(-1)!.effects[0].id).not.toBe(firstEffect.id);
+  expect(state.presetId).toBe('gold-bar');
+
+  // Undoing a step that removes the selected layer selects the layer in its place, and Redo
+  // selects the layer again, as before the Undo.
+  await dispatch(page, { type: 'undo' });
+  state = await currentState(page);
+  expect(state.selectedElementId).toBe(copyId);
+  await dispatch(page, { type: 'undo' });
+  state = await currentState(page);
+  expect(state.selectedElementId).toBe(sourceId);
+  expect(state.presetId).toBe('gold-bar');
+  await dispatch(page, { type: 'redo' });
+  state = await currentState(page);
+  expect(state.selectedElementId).toBe(copyId);
+  expect(state.presetId).toBe('gold-bar');
+  await dispatch(page, { type: 'undo' });
+  expect((await currentState(page)).selectedElementId).toBe(sourceId);
+
+  await dispatch(page, { type: 'addText' });
+  const addedId = (await currentState(page)).selectedElementId!;
+  await dispatch(page, { type: 'undo' });
+  // The layer the text was added after.
+  expect((await currentState(page)).selectedElementId).toBe(sourceId);
+  await dispatch(page, { type: 'redo' });
+  state = await currentState(page);
+  expect(state.layers.map((layer) => layer.id)).toEqual([sourceId, addedId]);
+  expect(state.selectedElementId).toBe(addedId);
+  // Choosing a layer while the other one is gone is kept: nothing is owed to Redo any more.
+  await dispatch(page, { type: 'undo' });
+  await dispatch(page, { type: 'select', elementId: sourceId });
+  await dispatch(page, { type: 'redo' });
+  expect((await currentState(page)).selectedElementId).toBe(sourceId);
+  await dispatch(page, { type: 'select', elementId: addedId });
+
+  // Once none of a style's effects are left, the layer has no style to name.
+  await dispatch(page, { type: 'select', elementId: addedId });
+  await dispatch(page, { type: 'setPreset', presetId: 'chrome-classic' });
+  const styled = (await currentState(page)).document.elements[1];
+  for (const effect of styled.effects)
+    await dispatch(page, { type: 'effect', action: 'delete', effectId: effect.id });
+  expect((await currentState(page)).presetId).toBeNull();
+  expect(await rendered(page).then((current) => current.selectedElementId)).toBe(addedId);
+  expect(await events(page, 'error')).toEqual([]);
+});
+
 test('edits native inspector fields, gradient stops and effect order through the safe field catalog', async ({ page }) => {
   await launch(page);
   await setField(page, ['elements', 0, 'layout', 'size'], 96);
