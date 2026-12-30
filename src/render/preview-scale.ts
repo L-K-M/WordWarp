@@ -49,8 +49,12 @@ export function previewRasterScale(
   const areaLimit = Math.sqrt(MAX_PREVIEW_PIXELS / (logicalWidth * logicalHeight));
   const scale = Math.min(displayed, MAX_PREVIEW_SCALE, areaLimit);
   if (!Number.isFinite(scale) || scale <= 0) return 1;
-  // Render rounds the canvas dimensions to whole pixels. Floor each dimension first so rounding
-  // can never push the backing store over the pixel cap.
+  // Keep the scale unrounded for normal documents, where subpixel heights and widths preserve
+  // screen detail. Only when render's whole-pixel rounding would push the backing store over the
+  // pixel cap, floor the dimensions and return the scale that produces them.
+  const roundedWidth = Math.max(1, Math.round(logicalWidth * scale));
+  const roundedHeight = Math.max(1, Math.round(logicalHeight * scale));
+  if (roundedWidth * roundedHeight <= MAX_PREVIEW_PIXELS) return scale;
   const pixelWidth = Math.max(1, Math.floor(logicalWidth * scale));
   const pixelHeight = Math.max(1, Math.floor(logicalHeight * scale));
   return Math.min(pixelWidth / logicalWidth, pixelHeight / logicalHeight);
