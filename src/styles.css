@@ -733,10 +733,8 @@ button:disabled {
 }
 
 .preset-tile {
+  --favourite-size: 36px;
   position: relative;
-  display: grid;
-  align-content: start;
-  gap: 10px;
   min-width: 0;
 }
 
@@ -749,57 +747,42 @@ button:disabled {
   background: transparent;
 }
 
-/* The favourite control is a sibling of the apply button because buttons cannot nest, and it sits
-   in its own row below the card with a gap so a thumb reaching for it does not restyle the card. */
+/* The heart is a sibling of the apply button because buttons cannot nest. It sits at the end of
+   the title block without adding height, and the meta text reserves its column so long names
+   ellipsis before the heart rather than running under it. */
 .preset-favourite {
-  display: inline-flex;
-  width: 100%;
-  min-height: 36px;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  padding: 0 10px;
-  border: 2px solid rgb(23 183 189 / 55%);
-  border-radius: 999px;
+  position: absolute;
+  right: 0;
+  bottom: 4px;
+  display: grid;
+  width: var(--favourite-size);
+  height: var(--favourite-size);
+  padding: 0;
+  place-items: center;
+  border-radius: 50%;
   color: var(--mint);
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  background: rgb(3 38 44 / 55%);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 8%);
-  transition: transform 120ms ease, background 120ms ease, color 120ms ease, border-color 120ms ease;
+  background: transparent;
+  transition: color 120ms ease, background 120ms ease;
 }
 
 .favourite-heart {
   display: inline-grid;
-  width: 26px;
-  height: 26px;
-  flex: 0 0 26px;
+  width: 20px;
+  height: 20px;
   place-items: center;
-  font-size: 24px;
+  font-size: 20px;
   line-height: 1;
 }
 
 .preset-favourite:hover:not(:disabled),
 .preset-favourite:focus-visible {
-  border-color: var(--yellow);
   color: #fff;
-  background: rgb(11 86 94 / 85%);
-  transform: translateY(-1px);
+  background: rgb(11 86 94 / 70%);
 }
 
 .preset-favourite[aria-pressed="true"] {
-  border-color: var(--yellow);
-  color: #4a2c00;
-  background: linear-gradient(165deg, #fff3a0, #ffd23f 55%, #f79c1d);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 45%),
-    0 3px 0 #b96a08;
-}
-
-.preset-favourite[aria-pressed="true"] .favourite-heart {
-  color: #c81e6b;
+  color: #ff5fb0;
+  background: rgb(255 95 176 / 12%);
 }
 
 .rack-empty {
@@ -863,7 +846,7 @@ button:disabled {
 
 .preset-meta {
   display: block;
-  padding: 9px 3px 4px;
+  padding: 9px calc(var(--favourite-size) + 8px) 4px 3px;
 }
 
 .preset-meta strong,
@@ -2167,11 +2150,11 @@ button:disabled {
   }
 
   .preset-tile {
-    gap: 14px;
+    --favourite-size: 44px;
   }
 
   .preset-favourite {
-    min-height: 44px;
+    bottom: 2px;
   }
 
   .effect-color-controls input[type="color"] {

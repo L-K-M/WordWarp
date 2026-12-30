@@ -587,51 +587,19 @@ export function App() {
   };
 
   /**
-   * Apply a style to what the visitor is looking at.
-   *
-   * Usually that is the selected text or stamp. With nothing selected the rack still responds by
-   * styling the topmost unlocked layer, and an empty document gets a text layer carrying the
-   * style in the same undo step rather than a click that appears to do nothing. A locked
-   * selection is respected with a message instead of silently changing locked artwork.
+   * Apply a style to the selected text or stamp and remember which style was used, so Surprise me
+   * can avoid repeating it. Returns false when nothing was applied; the empty-selection fallback
+   * and lock handling belong to the rack action work on main, not here.
    */
   const applyPreset = (preset: Preset): boolean => {
-    if (selectedElement?.locked) {
-      pushToast('Unlock this layer before styling it.', 'warning');
+    if (!selectedElement || (selectedElement.type !== 'text' && selectedElement.type !== 'shape')) {
       return false;
     }
-    const selectedStylable = selectedElement && (selectedElement.type === 'text' || selectedElement.type === 'shape')
-      ? selectedElement
-      : undefined;
-    const fallback = [...document.elements].reverse().find(
-      (element) => element.id !== selectedElementId
-        && !element.locked
-        && (element.type === 'text' || element.type === 'shape'),
-    );
-    const target = selectedStylable ?? fallback;
-    if (target) {
-      updateDocument(`Apply ${preset.name}`, (draft) => {
-        const element = draft.elements.find((candidate) => candidate.id === target.id);
-        if (element?.type !== 'text' && element?.type !== 'shape') return;
-        applyPresetToElement(element, preset);
-      });
-      if (target.id !== selectedElementId) selectElement(target.id);
-      lastPresetIdRef.current = preset.id;
-      return true;
-    }
-    if (document.elements.some((element) => element.locked)) {
-      pushToast('Unlock a layer before styling it.', 'warning');
-      return false;
-    }
-    const element = createDefaultTextElement();
-    element.text = 'New warp';
-    element.name = element.text;
-    element.transform.x = document.canvas.width / 2;
-    element.transform.y = document.canvas.height / 2;
-    applyPresetToElement(element, preset);
-    updateDocument(`Add text with ${preset.name}`, (draft) => {
-      draft.elements.push(element);
+    updateDocument(`Apply ${preset.name}`, (draft) => {
+      const element = draft.elements.find((candidate) => candidate.id === selectedElement.id);
+      if (element?.type !== 'text' && element?.type !== 'shape') return;
+      applyPresetToElement(element, preset);
     });
-    selectElement(element.id);
     lastPresetIdRef.current = preset.id;
     return true;
   };
@@ -641,6 +609,8 @@ export function App() {
     if (!preset) return;
     if (applyPreset(preset)) {
       pushToast(`Surprise: ${preset.name}. Undo goes back to your last look.`, 'success');
+    } else {
+      pushToast('Select a text or stamp layer to try a surprise.', 'info');
     }
   };
 
@@ -1100,29 +1070,31 @@ export function App() {
                     className="preset-favourite"
                     type="button"
                     aria-pressed={favourite}
-                    aria-label={favourite ? 'Remove from favourites' : 'Add to favourites'}
-                    aria-describedby={`preset-name-${preset.id}`}
-                    title={favourite ? 'Remove from favourites' : 'Add to favourites'}
+                    aria-label={favourite
+                      ? `Remove ${preset.name} from favourites`
+                      : `Add ${preset.name} to favourites`}
+                    title={favourite
+                      ? `Remove ${preset.name} from favourites`
+                      : `Add ${preset.name} to favourites`}
                     onClick={() => toggleFavourite(preset.id)}
                   >
                     <span className="favourite-heart" aria-hidden="true">{favourite ? '♥' : '♡'}</span>
-                    <span>Favourite</span>
                   </button>
                 </div>
               );
             })}
           </div>
           {visiblePresets.length === 0 && (
-            <div className="foundation-note rack-empty">
-              <p>
-                {presetCategory === 'favourites' && !presetQuery.trim()
-                  ? 'No favourites yet. Tap the heart on a style to keep it here.'
-                  : 'No styles match this search.'}
-              </p>
-              <button className="orb orb-xs orb-aqua" type="button" onClick={clearPresetFilters}>
-                Show all styles
-              </button>
-            </div>
+            presetCategory === 'favourites' && !presetQuery.trim()
+              ? (
+                <div className="foundation-note rack-empty">
+                  <p>No favourites yet. Tap the heart on a style to keep it here.</p>
+                  <button className="orb orb-xs orb-aqua" type="button" onClick={clearPresetFilters}>
+                    Show all styles
+                  </button>
+                </div>
+              )
+              : <p className="foundation-note">No styles match this search.</p>
           )}
         </aside>
 

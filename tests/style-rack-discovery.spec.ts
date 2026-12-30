@@ -10,9 +10,12 @@ test('keeps favourite styles across filters and reloads', async ({ page }, testI
     has: page.locator('strong', { hasText: /^Gold Bar$/ }),
   });
   const favourite = goldBar.locator('.preset-favourite');
-  await goldBar.getByRole('button', { name: 'Add to favourites' }).click();
+  await expect(favourite).toHaveAttribute('aria-label', 'Add Gold Bar to favourites');
+  await expect(favourite).toHaveAttribute('aria-pressed', 'false');
+  await favourite.click();
   await expect(favourite).toHaveAttribute('aria-pressed', 'true');
-  await expect(goldBar.getByRole('button', { name: 'Remove from favourites' })).toBeVisible();
+  await expect(favourite).toHaveAttribute('aria-label', 'Remove Gold Bar from favourites');
+  await expect(favourite).toHaveAttribute('title', 'Remove Gold Bar from favourites');
 
   await page.locator('.preset-categories button', { hasText: /^Favourites$/ }).click();
   await expect(page.locator('.preset-card')).toHaveCount(1);
@@ -23,7 +26,7 @@ test('keeps favourite styles across filters and reloads', async ({ page }, testI
   await page.locator('.preset-categories button', { hasText: /^Favourites$/ }).click();
   await expect(page.locator('.preset-card strong')).toHaveText('Gold Bar');
 
-  await page.getByRole('button', { name: 'Remove from favourites' }).click();
+  await page.getByRole('button', { name: 'Remove Gold Bar from favourites' }).click();
   await expect(page.getByText('No favourites yet. Tap the heart on a style to keep it here.')).toBeVisible();
   await page.getByRole('button', { name: 'Show all styles' }).click();
   await expect(page.locator('.preset-card')).toHaveCount(125);
@@ -57,7 +60,22 @@ test('surprises with a curated style, says how to go back, and Undo restores it'
   await expect(page.locator('.toast').last()).not.toContainText(`Surprise: ${firstName}.`);
 });
 
-test('applies a preset with nothing selected and creates a layer for an empty document', async ({ page }, testInfo) => {
+test('explains an empty search and finds occasion aliases', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('./');
+
+  await page.locator('#preset-search').fill('zzzzz');
+  await expect(page.locator('.preset-panel').getByText('No styles match this search.')).toBeVisible();
+  await expect(page.locator('.preset-panel').getByRole('button', { name: 'Show all styles' })).toHaveCount(0);
+
+  await page.locator('#preset-search').fill('halloween');
+  await expect(page.locator('.preset-card')).toHaveCount(8);
+  await page.locator('#preset-search').fill('wedding');
+  await expect(page.locator('.preset-card').filter({ hasText: 'Rose Gold' })).toHaveCount(1);
+});
+
+test('surprise with nothing selected explains and leaves the document alone', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
@@ -65,32 +83,56 @@ test('applies a preset with nothing selected and creates a layer for an empty do
   const box = (await canvas.boundingBox())!;
   await page.mouse.click(box.x + 8, box.y + 8);
   await expect(page.locator('.no-selection')).toBeVisible();
-
-  await page.locator('#preset-search').fill('Gold Bar');
-  await page.locator('.preset-card').first().click();
-  await expect(page.locator('.no-selection')).toHaveCount(0);
-  await expect(page.getByLabel('Content')).toHaveValue('WordWarp');
-
-  await page.getByRole('button', { name: 'Delete selected layer' }).click();
-  await expect(page.locator('.layer-main')).toHaveCount(0);
-  await page.locator('.preset-card').first().click();
-  await expect(page.locator('.layer-main')).toHaveCount(1);
-  await expect(page.getByLabel('Content')).toHaveValue('New warp');
+  await page.getByRole('button', { name: 'Surprise me' }).click();
+  await expect(page.locator('.toast').last()).toContainText('Select a text or stamp layer to try a surprise.');
+  await expect(page.locator('.no-selection')).toBeVisible();
+  expect(await page.locator('.history-actions button').first().evaluate((node) => (node as HTMLButtonElement).disabled)).toBe(true);
 });
 
-test('explains an empty search and offers a way back to all styles', async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== 'chromium');
-  await page.setViewportSize({ width: 1440, height: 900 });
+test('keeps the card height and keeps long names clear of the heart', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('./');
+  await page.waitForSelector('.preset-card', { state: 'attached' });
+  if (!(await page.locator('#preset-search').isVisible())) {
+    await page.getByRole('button', { name: 'Presets' }).click();
+  }
+  const readout = page.locator('.preset-size-controls output');
+  const smaller = page.getByRole('button', { name: 'Smaller previews' });
+  for (let step = 0; step < 4; step += 1) {
+    if ((await readout.innerText()) === 'S') break;
+    await smaller.click();
+  }
+  await expect(readout).toHaveText('S');
 
-  await page.locator('#preset-search').fill('zzzzz');
-  await expect(page.getByText('No styles match this search.')).toBeVisible();
-  await page.getByRole('button', { name: 'Show all styles' }).click();
-  await expect(page.locator('#preset-search')).toHaveValue('');
-  await expect(page.locator('.preset-card')).toHaveCount(125);
-
-  await page.locator('#preset-search').fill('halloween');
-  await expect(page.locator('.preset-card')).toHaveCount(8);
-  await page.locator('#preset-search').fill('wedding');
-  await expect(page.locator('.preset-card').filter({ hasText: 'Rose Gold' })).toHaveCount(1);
+  for (const name of ['Satin Stitch Sampler', 'Cross-Polar Crystal']) {
+    await page.locator('#preset-search').fill(name);
+    const tile = page.locator('.preset-tile').first();
+    await expect(tile.locator('strong')).toHaveText(name);
+    const layout = await tile.evaluate((node) => {
+      const card = node.querySelector('.preset-card')!.getBoundingClientRect();
+      const title = node.querySelector('.preset-meta strong')!.getBoundingClientRect();
+      const heart = node.querySelector('.preset-favourite')!.getBoundingClientRect();
+      const coarse = matchMedia('(pointer: coarse)').matches;
+      return {
+        tileHeight: node.getBoundingClientRect().height,
+        cardHeight: card.height,
+        titleRight: title.right,
+        titleTop: title.top,
+        titleBottom: title.bottom,
+        heartLeft: heart.left,
+        heartTop: heart.top,
+        heartBottom: heart.bottom,
+        heartWidth: heart.width,
+        heartHeight: heart.height,
+        coarse,
+      };
+    });
+    expect(layout.tileHeight, name).toBeCloseTo(layout.cardHeight, 1);
+    expect(layout.titleRight, name).toBeLessThanOrEqual(layout.heartLeft + 0.5);
+    expect(layout.titleBottom, name).toBeGreaterThan(layout.heartTop);
+    expect(layout.titleTop, name).toBeLessThan(layout.heartBottom);
+    const minimum = layout.coarse ? 44 : 36;
+    expect(layout.heartWidth, name).toBeGreaterThanOrEqual(minimum);
+    expect(layout.heartHeight, name).toBeGreaterThanOrEqual(minimum);
+  }
 });
