@@ -126,6 +126,7 @@ export function App() {
   const viewportRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const pendingSearchFocus = useRef(false);
+  const starterPointerFocusRef = useRef(false);
   const stampButtonRef = useRef<HTMLButtonElement>(null);
   const presetButtonRef = useRef<HTMLButtonElement>(null);
   const document = useDocumentStore((state) => state.document);
@@ -1502,9 +1503,23 @@ export function App() {
                     id="element-content"
                     className="jelly-field"
                     value={selectedText.text}
+                    onPointerDown={(event) => {
+                      starterPointerFocusRef.current = event.currentTarget !== event.currentTarget.ownerDocument.activeElement
+                        && selectedText.id === starterTextId
+                        && selectedText.text === 'WordWarp';
+                    }}
                     onFocus={(event) => {
                       if (selectedText.id !== starterTextId || selectedText.text !== 'WordWarp') return;
                       event.currentTarget.select();
+                    }}
+                    onPointerUp={(event) => {
+                      if (!starterPointerFocusRef.current) return;
+                      starterPointerFocusRef.current = false;
+                      if (selectedText.id !== starterTextId || selectedText.text !== 'WordWarp') return;
+                      const target = event.currentTarget;
+                      requestAnimationFrame(() => {
+                        if (target.ownerDocument.activeElement === target && target.value === 'WordWarp') target.select();
+                      });
                     }}
                     onChange={(event) => updateText(event.target.value)}
                     rows={3}

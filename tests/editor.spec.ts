@@ -28,12 +28,19 @@ test('picks a bundled display font and still exports a PNG', async ({ page }, te
 });
 
 test('first edit replaces the untouched starter text', async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== 'chromium');
   await page.goto('./');
+
+  if (testInfo.project.name.startsWith('mobile-')) {
+    await page.getByRole('button', { name: 'Inspect' }).tap();
+  }
 
   const content = page.getByLabel('Content');
   await expect(content).toHaveValue('WordWarp');
-  await content.click();
+  if (testInfo.project.name.startsWith('mobile-')) {
+    await content.tap();
+  } else {
+    await content.click();
+  }
   await page.keyboard.type('Mia turns 7!');
 
   await expect(content).toHaveValue('Mia turns 7!');
