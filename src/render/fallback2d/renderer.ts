@@ -90,8 +90,9 @@ function drawTextElement(
   const warpedBounds = getWarpedInkBounds(layout.bounds, layout.inkBounds, element.warp);
   const transformedBounds = transformBounds(warpedBounds, matrix);
   const reach = effectStackReach(transformedBounds, element.effects, effectViewport);
+  const readReach = effectStackReadReach(transformedBounds, element.effects, effectViewport);
   const fullRenderBounds = roundOutBounds(expandBounds(transformedBounds, reach));
-  const renderBounds = effectFaceBounds(transformedBounds, fullRenderBounds, viewport, reach);
+  const renderBounds = effectFaceBounds(transformedBounds, fullRenderBounds, viewport, readReach);
   result.elementFrames.set(element.id, { local: warpedBounds, matrix });
   if (!renderBounds) return;
   // The glyph source must be rasterised at the export scale. Rendering it at logical size and
@@ -232,7 +233,10 @@ function effectFaceBounds(
   if (!visible) return null;
   const source = intersectBounds(elementBounds, expandBounds(visible, reach));
   if (!source) return visible;
-  return roundOutBounds(unionBounds(visible, source) ?? visible);
+  // Keep two pixels of empty coverage beyond the read margin so a distance field sees the
+  // glyph's actual edge rather than the face boundary wherever the viewport cuts through it.
+  const padded = expandBounds(source, 2);
+  return roundOutBounds(unionBounds(visible, padded) ?? visible);
 }
 
 /**
@@ -324,8 +328,9 @@ function drawShapeElement(
   const matrix = elementMatrix(element.transform, localBounds);
   const transformedBounds = transformBounds(localBounds, matrix);
   const reach = effectStackReach(transformedBounds, element.effects, effectViewport);
+  const readReach = effectStackReadReach(transformedBounds, element.effects, effectViewport);
   const fullRenderBounds = roundOutBounds(expandBounds(transformedBounds, reach));
-  const renderBounds = effectFaceBounds(transformedBounds, fullRenderBounds, viewport, reach);
+  const renderBounds = effectFaceBounds(transformedBounds, fullRenderBounds, viewport, readReach);
   result.elementFrames.set(element.id, { local: localBounds, matrix });
   if (!renderBounds) return;
 
@@ -387,10 +392,37 @@ export function effectContributesPixels(effect: Effect): boolean {
   return effect.enabled && effect.opacity > 0;
 }
 
+/**
+ * How far an effect can paint past the glyph, in logical pixels. This is the reach that bounds
+ * output (export cropping, tiled halo, element frames).
+ */
 export function effectStackReach(
   faceBounds: Bounds,
   effects: Effect[],
   viewport: Pick<RenderViewport, 'width' | 'height'>,
+): number {
+  return stackReach(faceBounds, effects, viewport, effectReach);
+}
+
+/**
+ * How far an effect needs source coverage beyond the visible area, in logical pixels. Usually the
+ * same as the painted reach, except for a bevel: an inner or pillow bevel paints no pixels outside
+ * the glyph, but its distance field still needs the glyph's continuation by `size` to avoid
+ * finding a false edge at the face boundary.
+ */
+export function effectStackReadReach(
+  faceBounds: Bounds,
+  effects: Effect[],
+  viewport: Pick<RenderViewport, 'width' | 'height'>,
+): number {
+  return stackReach(faceBounds, effects, viewport, effectReadReach);
+}
+
+function stackReach(
+  faceBounds: Bounds,
+  effects: Effect[],
+  viewport: Pick<RenderViewport, 'width' | 'height'>,
+  reachOf: (effect: Effect) => number,
 ): number {
   let reach = 2;
   let postReach = 0;
@@ -398,10 +430,10 @@ export function effectStackReach(
     if (!effectContributesPixels(effect)) continue;
     if (effect.kind === 'reflection') continue;
     if (effect.kind === 'post') {
-      postReach += effectReach(effect);
+      postReach += reachOf(effect);
       continue;
     }
-    reach = Math.max(reach, effectReach(effect));
+    reach = Math.max(reach, reachOf(effect));
     if (effect.kind === 'longShadow' && effect.length === 'toEdge') {
       reach = Math.max(reach, Math.hypot(viewport.width, viewport.height));
     }
@@ -510,6 +542,17 @@ function mapBlendMode(mode: BlendMode): GlobalCompositeOperation {
     'linear-dodge': 'lighter',
   };
   return mapping[mode] ?? 'source-over';
+}
+
+/**
+ * How far an effect reads around the glyph, in logical pixels. Only a bevel differs from its
+ * painted reach: every bevel style samples the distance field up to its `size`, including inner
+ * and pillow styles that paint no pixels outside the glyph.
+ */
+export function effectReadReach(effect: Effect): number {
+  if (!effectContributesPixels(effect)) return 0;
+  if (effect.kind === 'bevel') return effect.size;
+  return effectReach(effect);
 }
 
 /**
