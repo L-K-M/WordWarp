@@ -441,6 +441,47 @@ test('starts mobile panels closed and exposes touch-sized controls', async ({ pa
   await expect(page.locator('.layers-strip')).toBeVisible();
 });
 
+test('mobile panels replace each other and applying a style reveals the canvas', async ({ page }, testInfo) => {
+  test.skip(!testInfo.project.name.startsWith('mobile-'));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('./');
+
+  const inspector = page.getByLabel('Inspector');
+  const presets = page.getByLabel('Preset library');
+  const inspectToggle = page.getByRole('button', { name: 'Inspect' });
+  const presetToggle = page.getByRole('button', { name: 'Presets' });
+
+  await inspectToggle.click();
+  await expect(inspector).toBeVisible();
+  await presetToggle.click();
+  await expect(presets).toBeVisible();
+  await expect(inspector).not.toBeVisible();
+
+  await page.locator('.preset-card').first().click();
+  await expect(presets).not.toBeVisible();
+  await expect(presetToggle).toBeFocused();
+});
+
+test('tablet panels replace each other and applying a style reveals the canvas', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.goto('./');
+
+  const inspector = page.getByLabel('Inspector');
+  const presets = page.getByLabel('Preset library');
+  const presetToggle = page.getByRole('button', { name: 'Presets' });
+
+  await expect(inspector).toBeVisible();
+  await presetToggle.click();
+  await expect(presets).toBeVisible();
+  await expect(inspector).not.toBeVisible();
+
+  await page.locator('.preset-card').first().click();
+  await expect(presets).not.toBeVisible();
+  await expect(inspector).not.toBeVisible();
+  await expect(presetToggle).toBeFocused();
+});
+
 test('ignores canvas shortcuts on a focused button while preserving undo and redo', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
   await page.goto('./');

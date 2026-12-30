@@ -87,6 +87,7 @@ export function App() {
   const autosaveRef = useRef<AutosaveController | null>(null);
   const pendingSearchFocus = useRef(false);
   const stampButtonRef = useRef<HTMLButtonElement>(null);
+  const presetButtonRef = useRef<HTMLButtonElement>(null);
   const document = useDocumentStore((state) => state.document);
   const pastCount = useDocumentStore((state) => state.past.length);
   const futureCount = useDocumentStore((state) => state.future.length);
@@ -586,6 +587,10 @@ export function App() {
       if (element?.type !== 'text' && element?.type !== 'shape') return;
       applyPresetToElement(element, preset);
     });
+    if (viewportMode !== 'desktop' && leftPanelOpen) {
+      toggleLeftPanel();
+      presetButtonRef.current?.focus();
+    }
   };
 
   /**
@@ -914,6 +919,7 @@ export function App() {
 
         <div className="topbar-actions">
           <button
+            ref={presetButtonRef}
             className="panel-toggle orb orb-sm orb-berry"
             type="button"
             onClick={toggleLeftPanel}
