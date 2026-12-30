@@ -569,7 +569,7 @@ test('keeps a layer selected after Undo removes it, and selects it again after R
   await expect(selected).toContainText('copy');
 
   await page.getByRole('button', { name: 'Add text layer' }).click();
-  await expect(selected).toContainText(/Text \d/);
+  await expect(selected).toContainText('New warp');
   await page.keyboard.press('Control+z');
   await expect(selected).toContainText('copy');
   // The buttons never point at a layer that is gone: Delete removes the copy, not nothing.
