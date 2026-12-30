@@ -2210,6 +2210,29 @@ button:disabled {
   background-size: 10px 10px;
 }
 
+.canvas-copy-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.canvas-copy-row .inspector-hint {
+  margin: 0;
+}
+
+@media (min-width: 1051px) {
+  .canvas-copy-row {
+    display: none;
+  }
+}
+
+@media (max-width: 1050px) {
+  .topbar-actions .export-copy-button {
+    display: none;
+  }
+}
+
 /* Werkhof UI 0.1.0 | Unlicense | Native controls for host-styled pages */
 @layer werkhof {
   :where(.wh-controls) :where(button, input, select, textarea, a[href], summary, [tabindex]):focus-visible {

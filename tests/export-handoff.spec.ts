@@ -100,3 +100,47 @@ test('explains a clipboard permission failure beside the copy action', async ({ 
   await expect(page.getByText('Could not copy the image to the clipboard. Use Export PNG to save the file instead.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Copy PNG' })).toBeEnabled();
 });
+
+test('names animated exports from the same filename helper', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  test.setTimeout(60_000);
+  await page.goto('./');
+  await page.getByRole('button', { name: 'WordWarp Your Gooey Type Lab' }).waitFor();
+  await page.getByLabel('Content').fill('Dance loop');
+  await page.getByRole('spinbutton', { name: 'Size' }).fill('48');
+  await page.locator('#preset-search').fill('Glitter Text');
+  await page.locator('.preset-card').first().click();
+  await page.getByLabel('Export format').selectOption('gif');
+  await page.getByLabel('Export resolution').selectOption('1');
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: /Export GIF/ }).click();
+  expect((await downloadPromise).suggestedFilename()).toBe('Dance-loop.gif');
+});
+
+test('renders no Copy button when the browser cannot copy images', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'ClipboardItem', { configurable: true, value: undefined });
+  });
+  await page.goto('./');
+  await page.getByRole('button', { name: 'WordWarp Your Gooey Type Lab' }).waitFor();
+  await expect(page.getByRole('button', { name: 'Copy PNG' })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Canvas', exact: true }).click();
+  await expect(page.getByText('Copy the PNG at this resolution.')).toHaveCount(0);
+});
+
+test('offers Copy in the Canvas tab when the header hides it on narrow screens', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await stubClipboard(page);
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.goto('./');
+  await page.getByRole('button', { name: 'WordWarp Your Gooey Type Lab' }).waitFor();
+  await expect(page.getByRole('button', { name: 'Copy PNG' })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Canvas', exact: true }).click();
+  const copy = page.getByRole('button', { name: 'Copy PNG' });
+  await expect(copy).toBeVisible();
+  await page.getByRole('checkbox', { name: 'Crop export to artwork' }).uncheck();
+  await page.getByLabel('Export resolution').selectOption('1');
+  await copy.click();
+  await expect(page.getByText('Copied 1200 x 630 PNG')).toBeVisible();
+});

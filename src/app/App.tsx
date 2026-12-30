@@ -6,6 +6,7 @@ import {
   MAX_GRADIENT_STOPS, MIN_GRADIENT_STOPS, toGradientPaint, toSolidPaint, withAddedStop, withRemovedStop,
 } from '../effects/paint-edit';
 import { downloadAnimation, exportAnimation } from '../export/animation';
+import { canCopyImages } from '../export/clipboard';
 import { exportErrorMessage } from '../export/errors';
 import { downloadPng, exportPng } from '../export/png';
 import { createDefaultDocument, createDefaultTextElement, createStampElement, STAMP_LABELS } from '../model/defaults';
@@ -1345,6 +1346,12 @@ export function App() {
           <section className="inspector-section">
             <h2>Document & canvas</h2>
             <InspectorSectionControls section={{ ...canvasInspector, children: canvasInspector.children?.filter((section) => section.label !== 'Background') }} {...inspectorControls} />
+            {canCopyImages() && (
+              <div className="canvas-copy-row">
+                <ExportCopyButton document={document} scale={exportScale} disabled={isExporting} onToast={pushToast} />
+                <span className="inspector-hint">Copy the PNG at this resolution.</span>
+              </div>
+            )}
           </section>
           <section className="inspector-section background-section">
             <h2>Background <span>{backgroundLabel(document.canvas.background)}</span></h2>

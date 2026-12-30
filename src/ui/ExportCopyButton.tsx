@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { copyPngToClipboard } from '../export/clipboard';
+import { canCopyImages, copyPngToClipboard } from '../export/clipboard';
 import { exportErrorMessage } from '../export/errors';
 import type { WordWarpDocument } from '../model/types';
 
@@ -18,6 +18,7 @@ export function ExportCopyButton({
   onToast: (message: string, tone?: ToastTone) => void;
 }) {
   const [copying, setCopying] = useState(false);
+  if (!canCopyImages()) return null;
 
   const handleCopy = async () => {
     if (copying) return;

@@ -7,6 +7,7 @@ import type { EncodeAnimationResponse } from '../workers/encode-protocol';
 import { encodeApng, encodeGif } from './animation-codec';
 import { planAnimationFrames } from './animation-budget';
 import { getExportBounds, validateExportSize } from './bounds';
+import { exportFilename } from './filename';
 import { renderRgbaOnSurface } from './render-png';
 import { ensureFontsForDocument } from '../text/fonts';
 
@@ -83,7 +84,7 @@ export async function exportAnimation(
   const extension = options.format;
   return {
     blob: new Blob([new Uint8Array(bytes).buffer], { type: mime }),
-    filename: `${safeFilename(document.name)}.${extension}`,
+    filename: exportFilename(document, extension),
     width,
     height,
     frameCount,
@@ -180,7 +181,3 @@ function yieldToBrowser(): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, 0));
 }
 
-function safeFilename(name: string): string {
-  const cleaned = name.trim().replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '');
-  return cleaned || 'wordwarp';
-}
