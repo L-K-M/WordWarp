@@ -83,6 +83,12 @@ export function App() {
   const [serviceWorkerUpdate, setServiceWorkerUpdate] = useState<ServiceWorkerUpdate | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
+  // The store's first document is the untouched starter. A restored or shared document replaces it
+  // before hydration finishes, so this id is the difference between starter copy that should behave
+  // like a placeholder and a user's own text that happens to say "WordWarp".
+  const [starterTextId, setStarterTextId] = useState<string | null>(
+    () => documentStore.getState().document.elements[0]?.id ?? null,
+  );
   const animationTimeRef = useRef(0);
   const autosaveRef = useRef<AutosaveController | null>(null);
   const pendingSearchFocus = useRef(false);
@@ -567,6 +573,7 @@ export function App() {
 
   const updateText = (text: string) => {
     if (!selectedText) return;
+    if (selectedText.id === starterTextId) setStarterTextId(null);
     updateDocument(
       'Edit text',
       (draft) => {
@@ -1148,6 +1155,10 @@ export function App() {
                   <textarea
                     className="jelly-field"
                     value={selectedText.text}
+                    onFocus={(event) => {
+                      if (selectedText.id !== starterTextId || selectedText.text !== 'WordWarp') return;
+                      event.currentTarget.select();
+                    }}
                     onChange={(event) => updateText(event.target.value)}
                     rows={3}
                   />
