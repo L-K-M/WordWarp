@@ -24,7 +24,7 @@ import { rgbaToCss } from '../render/color';
 import brandLogo from '../assets/brand/wordwarp-logo.png';
 import { startAutosave, type AutosaveController } from '../persistence/autosave';
 import {
-  deleteSavedProject, loadActiveDocument, loadSavedProject, saveDocument, setActiveProject,
+  addProject, deleteSavedProject, loadActiveDocument, loadSavedProject, saveDocument, setActiveProject,
 } from '../persistence/database';
 import { downloadProjectFile, readProjectFile } from '../persistence/project-file';
 import { applyPresetToElement, BUILT_IN_PRESETS } from '../presets/library';
@@ -1130,7 +1130,7 @@ export function App() {
   const startNewProject = async () => {
     await flushCurrentDocument();
     const fresh = createDefaultDocument();
-    await saveDocument(fresh);
+    await addProject(fresh);
     activateDocument(fresh);
   };
 
@@ -1152,26 +1152,33 @@ export function App() {
       name: `${source.name} copy`,
       meta: { ...source.meta, created: now, modified: now },
     };
-    await saveDocument(copy);
+    await addProject(copy);
     activateDocument(copy);
   };
 
   const deleteProject = async (id: string) => {
-    await flushCurrentDocument();
+    // Never waits for the open project to save: with full storage that save fails, and deleting a
+    // project is how somebody makes room for it.
     if (id !== documentStore.getState().document.id) {
       await deleteSavedProject(id);
       return;
     }
+    const closing = autosaveRef.current;
+    await closing?.flush().catch(() => undefined);
     const fresh = createDefaultDocument();
     await saveDocument(fresh);
     activateDocument(fresh);
+    // Stopping the old autosave tries a failed save once more. Without waiting for that attempt, it
+    // could bring the deleted project back.
+    await closing?.flush().catch(() => undefined);
     await deleteSavedProject(id);
+    await setActiveProject(fresh.id);
   };
 
   const openProjectFile = async (file: File) => {
     const loaded = await readProjectFile(file);
     await flushCurrentDocument();
-    await saveDocument(loaded);
+    await addProject(loaded);
     activateDocument(loaded);
   };
 
