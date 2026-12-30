@@ -106,4 +106,59 @@ describe('document persistence', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('reports a damaged saved document without exposing parser internals', async () => {
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open('wordwarp', 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        const documents = db.createObjectStore('documents', { keyPath: 'id' });
+        documents.createIndex('by-modified', 'meta.modified');
+        db.createObjectStore('settings');
+      };
+      request.onerror = () => reject(request.error ?? new Error('Could not open test database'));
+      request.onsuccess = () => {
+        const db = request.result;
+        const transaction = db.transaction(['documents', 'settings'], 'readwrite');
+        transaction.objectStore('documents').put({ id: 'broken', version: 3, name: '' });
+        transaction.objectStore('settings').put('broken', 'active-document');
+        transaction.oncomplete = () => {
+          db.close();
+          resolve();
+        };
+        transaction.onerror = () => reject(transaction.error ?? new Error('Could not seed test database'));
+      };
+    });
+
+    await expect(loadActiveDocument()).rejects.toThrow('damaged');
+  });
+
+  it('replaces a damaged local fallback copy instead of staying stuck', async () => {
+    const storage = new Map<string, string>([['wordwarp:document', '{not json']]);
+    vi.stubGlobal('indexedDB', {
+      open: () => {
+        throw new DOMException('IndexedDB is unavailable', 'InvalidStateError');
+      },
+    });
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    });
+
+    try {
+      await expect(loadActiveDocument()).rejects.toThrow('damaged');
+      const fresh = createDefaultDocument({
+        documentId: 'fresh-fallback',
+        elementId: 'fresh-element',
+        fillId: 'fresh-fill',
+        now: '2026-01-02T03:04:05.000Z',
+      });
+      await saveDocument(fresh);
+      expect(await loadActiveDocument()).toEqual(fresh);
+    } finally {
+      await resetDatabaseForTests();
+      vi.unstubAllGlobals();
+    }
+  });
 });

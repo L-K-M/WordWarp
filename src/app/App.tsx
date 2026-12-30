@@ -80,6 +80,7 @@ export function App() {
   const [animationTime, setAnimationTime] = useState(0);
   const [isHydrated, setIsHydrated] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [isStartingFresh, setIsStartingFresh] = useState(false);
   const [serviceWorkerUpdate, setServiceWorkerUpdate] = useState<ServiceWorkerUpdate | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
@@ -856,6 +857,29 @@ export function App() {
     setZoom(scale);
   };
 
+  const startFreshDocument = async () => {
+    if (isStartingFresh) return;
+    setIsStartingFresh(true);
+    const freshDocument = createDefaultDocument();
+    try {
+      // Persist the fresh document before leaving recovery, or a reload without an edit returns
+      // to the damaged active record and traps the editor on this screen.
+      await saveDocument(freshDocument);
+    } catch (error) {
+      setRestoreError(error instanceof Error ? error.message : 'Could not save a new document');
+      setIsStartingFresh(false);
+      return;
+    }
+    replaceDocument(freshDocument);
+    selectElement(freshDocument.elements[0]?.id ?? null);
+    clearShareFragment();
+    autosaveRef.current?.stop();
+    autosaveRef.current = startAutosave(documentStore, () => pushToast('Autosave is unavailable', 'warning'));
+    setIsStartingFresh(false);
+    setIsHydrated(true);
+    setRestoreError(null);
+  };
+
   if (restoreError) {
     return (
       <div className="loading-screen recovery-screen" role="alert">
@@ -863,15 +887,9 @@ export function App() {
         <p>{restoreError}</p>
         <div>
           <button className="orb orb-sm orb-aqua" type="button" onClick={() => window.location.reload()}>Retry</button>
-          <button className="orb orb-sm orb-lime" type="button" onClick={() => {
-            const freshDocument = createDefaultDocument();
-            replaceDocument(freshDocument);
-            selectElement(freshDocument.elements[0]?.id ?? null);
-            clearShareFragment();
-            autosaveRef.current = startAutosave(documentStore, () => pushToast('Autosave is unavailable', 'warning'));
-            setRestoreError(null);
-            setIsHydrated(true);
-          }}>Start a new document</button>
+          <button className="orb orb-sm orb-lime" type="button" disabled={isStartingFresh} onClick={() => void startFreshDocument()}>
+            {isStartingFresh ? 'Starting...' : 'Start a new document'}
+          </button>
         </div>
       </div>
     );
