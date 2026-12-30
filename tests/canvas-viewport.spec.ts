@@ -198,4 +198,67 @@ test.describe('canvas viewport gestures', () => {
     await expect.poll(async () => (await viewportState(page)).zoom).toBe('100%');
     expect(await dispatchGesture('gestureend', 0.5)).toBe(true);
   });
+
+  test('ignores concurrent Safari gesture events during a two-finger touch', async ({ page }, testInfo) => {
+    const supported = testInfo.project.name === 'chromium' || testInfo.project.name === 'mobile-chromium';
+    test.skip(!supported);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
+    await page.goto('./');
+    await expect(page.locator('.render-artboard canvas')).toBeVisible();
+
+    const sendTouch = (type: 'touchStart' | 'touchMove' | 'touchEnd', points: Array<[number, number, number]>) => cdp.send(
+      'Input.dispatchTouchEvent',
+      {
+        type,
+        touchPoints: points.map(([id, x, y]) => ({ id, x, y, radiusX: 2, radiusY: 2, force: 1 })),
+      },
+    );
+    const dispatchGesture = (type: string, scale: number, clientX: number, clientY: number) => page.evaluate(
+      ({ type, scale, clientX, clientY }) => {
+        const viewport = document.querySelector('.canvas-viewport');
+        if (!viewport) throw new Error('Viewport is missing');
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperties(event, {
+          scale: { value: scale },
+          clientX: { value: clientX },
+          clientY: { value: clientY },
+        });
+        return !viewport.dispatchEvent(event);
+      },
+      { type, scale, clientX, clientY },
+    );
+
+    const runPinch = async (withGestures: boolean) => {
+      await page.getByRole('button', { name: '100%', exact: true }).click();
+      await expect.poll(async () => (await viewportState(page)).zoom).toBe('100%');
+      const box = await artboardBox(page);
+      const cx = box.x + box.width / 2;
+      const cy = box.y + box.height / 2;
+      const settle = () => page.evaluate(() => new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }));
+      await sendTouch('touchStart', [[1, cx - 30, cy], [2, cx + 30, cy]]);
+      if (withGestures) expect(await dispatchGesture('gesturestart', 1, cx, cy)).toBe(true);
+      await settle();
+      await sendTouch('touchMove', [[1, cx - 50, cy - 20], [2, cx + 50, cy + 20]]);
+      await settle();
+      if (withGestures) expect(await dispatchGesture('gesturechange', 1.8, cx + 40, cy + 30)).toBe(true);
+      await settle();
+      await sendTouch('touchMove', [[1, cx - 20, cy - 5], [2, cx + 80, cy + 35]]);
+      await settle();
+      if (withGestures) expect(await dispatchGesture('gesturechange', 0.5, cx - 80, cy + 60)).toBe(true);
+      await settle();
+      await sendTouch('touchEnd', []);
+      if (withGestures) expect(await dispatchGesture('gestureend', 0.5, cx, cy)).toBe(true);
+      await settle();
+      return viewportState(page);
+    };
+
+    const plain = await runPinch(false);
+    const withGestures = await runPinch(true);
+    expect(withGestures.zoom).toBe(plain.zoom);
+    expect(withGestures.left).toBeCloseTo(plain.left, 1);
+    expect(withGestures.top).toBeCloseTo(plain.top, 1);
+  });
 });

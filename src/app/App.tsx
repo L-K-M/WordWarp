@@ -66,13 +66,6 @@ const GESTURE_LABELS: Record<GestureKind, string> = {
 
 type ExportFormat = 'png' | 'apng' | 'gif';
 
-/** Safari's trackpad pinch gesture event, which is not in the DOM type definitions. */
-interface TrackpadGestureEvent extends UIEvent {
-  scale: number;
-  clientX: number;
-  clientY: number;
-}
-
 /**
  * Store a zoom/pan change after keeping the artboard reachable in the live viewport.
  *
@@ -288,78 +281,6 @@ export function App() {
     };
     viewport.addEventListener('wheel', onWheel, { passive: false });
     return () => viewport.removeEventListener('wheel', onWheel);
-  }, [isHydrated]);
-
-  // Safari on macOS reports trackpad pinches as gesturestart/gesturechange instead of Ctrl+wheel.
-  // Zoom around the pointer and prevent the browser's own page zoom for the whole gesture.
-  useEffect(() => {
-    const viewport = viewportRef.current;
-    if (!viewport) return;
-    let gesture: {
-      startZoom: number;
-      startPan: ViewportPan;
-      centerX: number;
-      centerY: number;
-      startClientX: number;
-      startClientY: number;
-    } | null = null;
-
-    const beginGesture = (event: Event) => {
-      const wrap = wrapRef.current;
-      if (!wrap) return;
-      const metrics = measureCanvasViewport(viewport, wrap);
-      if (!metrics) return;
-      const gestureEvent = event as TrackpadGestureEvent;
-      const state = useEditorStore.getState();
-      gesture = {
-        startZoom: state.zoom,
-        startPan: state.pan,
-        centerX: metrics.centerX,
-        centerY: metrics.centerY,
-        startClientX: Number.isFinite(gestureEvent.clientX) ? gestureEvent.clientX : metrics.centerX,
-        startClientY: Number.isFinite(gestureEvent.clientY) ? gestureEvent.clientY : metrics.centerY,
-      };
-    };
-    const onGestureStart = (event: Event) => {
-      event.preventDefault();
-      beginGesture(event);
-    };
-    const onGestureChange = (event: Event) => {
-      event.preventDefault();
-      if (!gesture) beginGesture(event);
-      const wrap = wrapRef.current;
-      if (!gesture || !wrap) return;
-      const gestureEvent = event as TrackpadGestureEvent;
-      const scale = Number.isFinite(gestureEvent.scale) && gestureEvent.scale > 0 ? gestureEvent.scale : 1;
-      const nextZoom = clampZoom(gesture.startZoom * scale);
-      const clientX = Number.isFinite(gestureEvent.clientX) ? gestureEvent.clientX : gesture.startClientX;
-      const clientY = Number.isFinite(gestureEvent.clientY) ? gestureEvent.clientY : gesture.startClientY;
-      applyBoundedViewport(
-        viewport,
-        wrap,
-        nextZoom,
-        zoomAroundPoint(
-          gesture.startPan,
-          gesture.startZoom,
-          nextZoom,
-          clientX - gesture.centerX,
-          clientY - gesture.centerY,
-        ),
-      );
-    };
-    const onGestureEnd = (event: Event) => {
-      event.preventDefault();
-      gesture = null;
-    };
-
-    viewport.addEventListener('gesturestart', onGestureStart, { passive: false });
-    viewport.addEventListener('gesturechange', onGestureChange, { passive: false });
-    viewport.addEventListener('gestureend', onGestureEnd, { passive: false });
-    return () => {
-      viewport.removeEventListener('gesturestart', onGestureStart);
-      viewport.removeEventListener('gesturechange', onGestureChange);
-      viewport.removeEventListener('gestureend', onGestureEnd);
-    };
   }, [isHydrated]);
 
   // A window or panel resize can leave a panned artboard outside its new bounds; pull it back.
