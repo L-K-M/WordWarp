@@ -37,8 +37,8 @@ test('reports a worker export error without rerendering on the main thread', asy
   await expect(page.getByText('This export exceeds the current single-canvas limit')).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { __mainThreadReadbacks: number }).__mainThreadReadbacks)).toBe(0);
 
-  // The failed attempt leaves the controls usable for the next export.
-  await page.getByRole('checkbox', { name: 'Crop export to artwork' }).check();
+  // The failed attempt leaves the controls usable for the next export. With auto-fit off the
+  // output is the fixed 1200 x 630 canvas, independent of which system font renders the word.
   await page.getByRole('spinbutton', { name: 'Width' }).fill('1200');
   await page.getByRole('spinbutton', { name: 'Height' }).fill('630');
   await page.getByLabel('Export resolution').selectOption('1');
@@ -48,8 +48,8 @@ test('reports a worker export error without rerendering on the main thread', asy
   const path = await download.path();
   if (!path) throw new Error('Playwright did not provide the downloaded PNG path');
   const image = decode(await readFile(path));
-  expect(image.width).toBe(1002);
-  expect(image.height).toBe(340);
+  expect(image.width).toBe(1200);
+  expect(image.height).toBe(630);
 });
 
 test('falls back to the main renderer only when a worker cannot be created', async ({ page }, testInfo) => {
@@ -66,6 +66,9 @@ test('falls back to the main renderer only when a worker cannot be created', asy
   });
   await page.goto('./');
   await page.getByRole('button', { name: 'WordWarp Your Gooey Type Lab' }).waitFor();
+  await page.getByRole('tab', { name: 'Canvas', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'Crop export to artwork' }).uncheck();
+  await page.getByLabel('Export resolution').selectOption('1');
 
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: /Export PNG/ }).click();
@@ -73,6 +76,6 @@ test('falls back to the main renderer only when a worker cannot be created', asy
   const path = await download.path();
   if (!path) throw new Error('Playwright did not provide the downloaded PNG path');
   const image = decode(await readFile(path));
-  expect(image.width).toBe(2004);
-  expect(image.height).toBe(680);
+  expect(image.width).toBe(1200);
+  expect(image.height).toBe(630);
 });
