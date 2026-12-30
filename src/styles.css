@@ -504,7 +504,7 @@ button:disabled {
   /* The store already clamps what the drag handle writes, but only against the window as it was
      when the user let go. Restating the limit here is what keeps a window resized *afterwards*
      from leaving the grid wider than its container. */
-  --rack-width: clamp(240px, var(--rack-user-width), calc(100vw - 712px));
+  --rack-width: clamp(240px, var(--rack-user-width), calc(100vw - 920px));
 
   position: relative;
   display: grid;
@@ -878,7 +878,7 @@ button:disabled {
   display: grid;
   overflow: auto;
   min-height: 0;
-  padding: 50px 44px 40px;
+  padding: 36px 28px 32px;
   place-items: center;
   background:
     radial-gradient(680px 380px at 78% 8%, rgb(79 220 242 / 10%), transparent 62%),
@@ -909,8 +909,8 @@ button:disabled {
 }
 
 .artboard-wrap {
-  width: min(84%, 980px);
-  min-width: 340px;
+  width: min(92%, 1180px);
+  min-width: 0;
   transform-origin: center;
   transition: transform 120ms ease-out;
 }
@@ -2378,7 +2378,7 @@ button.project-open:disabled {
   }
 
   .artboard-wrap {
-    min-width: 300px;
+    min-width: 260px;
     width: 96%;
   }
 
