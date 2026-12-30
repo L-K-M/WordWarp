@@ -16,8 +16,11 @@ testGlobals.__APP_VERSION__ ??= '0.0.0-test';
 /**
  * A warp is rasterised as a mesh of clipped triangles, and an accelerated Canvas2D anti-aliases
  * `clip()`. Two triangles that merely abut therefore each cover the pixels along their shared edge
- * partially, and no composite of two partial covers reaches full opacity -- the mesh prints a
- * lattice of alpha holes straight through the glyph, which the stroke traces and the bevel quilts.
+ * partially. Compositing them with `source-over` reaches only 75% opacity along every shared edge
+ * (a lattice of alpha holes through the glyph), while overlapping the clips to hide the holes
+ * composites a translucent fill twice and raises its alpha along the same edges. The warp renderer
+ * adds each clipped triangle's source so shared-edge coverages sum back to one full cover; these
+ * tests pin the opaque seam and the translucent alpha together.
  *
  * Chromium only anti-aliases the clip when the canvas is GPU-rasterised, and defaults to the
  * software path under headless, so ask for the accelerated one explicitly. If a machine cannot
@@ -61,16 +64,19 @@ test.use({
  * pixel is either fully opaque or a seam. The inspector cannot author a bare effect stack, so hand
  * the document to the app through its own share-link importer.
  */
-function warpedFillFragment(): string {
+function warpedFillFragment(alpha = 1): string {
   const document = createDefaultDocument({ now: '2020-01-01T00:00:00.000Z', documentId: 'warp-seam-test' });
   const element = document.elements[0] as TextElement;
   element.text = 'SEAM';
+  // A bundled face keeps the glyph edges identical on every CI machine; Arial Black is a local
+  // system font and Linux falls back to a different face with more edge pixels.
+  element.font = { family: 'Bungee', source: 'bundled', weight: 400, italic: false };
   element.layout.size = 160;
   element.transform = { ...element.transform, rotation: 0, skewX: 0 };
   element.warp = { ...element.warp, kind: 'preset', preset: 'textArchUp', bend: 0.8, adj: [0.6, 0.5] };
 
   const fill = createEffect('fill');
-  fill.paint = { kind: 'solid', color: [0, 0, 0, 1] };
+  fill.paint = { kind: 'solid', color: [0, 0, 0, alpha] };
   element.effects = [fill];
   return encodeShareFragment(document);
 }
@@ -111,8 +117,42 @@ test('a warped glyph has no seams where its mesh triangles meet', async ({ page 
   // The glyphs have to be substantial enough for the measurement to mean anything.
   expect(interior).toBeGreaterThan(5000);
 
-  // Measured over the interior of this document: 5.4% of it was seam before the triangles were
-  // given an overlapping clip, and none of it after. Anything above a handful of stray pixels is
-  // the lattice coming back.
+  // Measured over the interior of this document: 5.4% of it was seam before adjacent triangle
+  // clips were composited additively, and none of it after. Anything above a handful of stray
+  // pixels is the lattice coming back.
   expect(seams / interior).toBeLessThan(0.002);
+});
+
+test('a translucent warped fill keeps one uniform alpha instead of a lattice', async ({ page }) => {
+  await page.goto(`/#${encodeURI(warpedFillFragment(0.35).replace(/^#/, ''))}`);
+  await expect(page.getByLabel('Content')).toHaveValue('SEAM');
+
+  await page.getByLabel('Export resolution').selectOption('1');
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: /Export PNG/ }).click();
+  const download = await downloadPromise;
+  const path = await download.path();
+  if (!path) throw new Error('Playwright did not provide the downloaded PNG path');
+  const image = decode(await readFile(path));
+  const expected = Math.round(0.35 * 255);
+  let uniform = 0;
+  let tooOpaque = 0;
+  let visible = 0;
+  for (let index = 0; index < image.width * image.height; index += 1) {
+    const alpha = Number(image.data[index * 4 + 3]);
+    if (alpha === 0) continue;
+    visible += 1;
+    if (Math.abs(alpha - expected) <= 2) uniform += 1;
+    // Before clipped triangles were added rather than overlapped, compositing the same 35% pixel
+    // twice pushed interior alpha up to 147 instead of 89 along every shared mesh edge.
+    if (alpha > expected + 6) tooOpaque += 1;
+  }
+
+  expect(visible).toBeGreaterThan(5000);
+  expect(uniform).toBeGreaterThan(5000);
+  // With the bundled Bungee face, origin/main put 20.4% of visible pixels (7815 of 38290) above
+  // the 35% fill alpha, peaking at 235; this renderer has none (0 of 38355, max 89). Leave room
+  // for rasteriser rounding on other machines while staying far below the lattice's tens of per
+  // cent.
+  expect(tooOpaque / visible).toBeLessThan(0.02);
 });
