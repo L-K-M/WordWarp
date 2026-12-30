@@ -43,7 +43,7 @@ test.describe('productive empty states', () => {
     await expect(page.locator('.no-selection')).toBeVisible();
     await expect(page.getByLabel('Content')).toHaveCount(0);
 
-    await page.getByRole('button', { name: 'Gold Bar' }).click();
+    await page.locator('.preset-card', { hasText: 'Gold Bar' }).click();
     await expect(page.getByLabel('Content')).toBeVisible();
     await expect(page.locator('.layer-item.selected')).toHaveCount(1);
     await expect(page.locator('.no-selection')).toHaveCount(0);
@@ -57,7 +57,7 @@ test.describe('productive empty states', () => {
     await expect(page.locator('.empty-canvas')).toBeVisible();
     await expect(page.locator('.layer-main')).toHaveCount(0);
 
-    await page.getByRole('button', { name: 'Gold Bar' }).click();
+    await page.locator('.preset-card', { hasText: 'Gold Bar' }).click();
     await expect(page.locator('.layer-main')).toHaveCount(1);
     await expect(page.getByLabel('Content')).toBeVisible();
     await expect(page.getByLabel('Content')).toHaveValue('New warp');
@@ -74,7 +74,7 @@ test.describe('productive empty states', () => {
     await lock.check();
     await expect(lock).toBeChecked();
 
-    await page.getByRole('button', { name: 'Gold Bar' }).click();
+    await page.locator('.preset-card', { hasText: 'Gold Bar' }).click();
     await expect(page.getByText('Unlock this layer before styling it')).toBeVisible();
 
     // One undo must remove the lock itself: the refused style added no history entry.
@@ -88,7 +88,7 @@ test.describe('productive empty states', () => {
     await page.getByLabel('Lock layer').check();
     await deselect(page);
     await expect(page.locator('.no-selection')).toBeVisible();
-    await page.getByRole('button', { name: 'Gold Bar' }).click();
+    await page.locator('.preset-card', { hasText: 'Gold Bar' }).click();
     await expect(page.getByText('Select an unlocked layer to apply this style')).toBeVisible();
     await expect(page.locator('.no-selection')).toBeVisible();
     await expect(page.locator('.layer-main')).toHaveCount(1);
@@ -99,7 +99,7 @@ test.describe('productive empty states', () => {
     await page.goto('./');
     await page.getByRole('button', { name: 'Hide WordWarp' }).click();
     await deselect(page);
-    await page.getByRole('button', { name: 'Gold Bar' }).click();
+    await page.locator('.preset-card', { hasText: 'Gold Bar' }).click();
     await expect(page.getByText('Select an unlocked layer to apply this style')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Show WordWarp' })).toHaveAttribute('aria-pressed', 'false');
   });
@@ -140,7 +140,7 @@ test.describe('productive empty states', () => {
     await canvasPanel.getByLabel('Height', { exact: true }).fill('400');
     await page.getByRole('button', { name: 'Delete selected layer' }).click();
     await page.getByRole('tab', { name: 'Object', exact: true }).click();
-    await page.getByRole('button', { name: 'Gold Bar' }).click();
+    await page.locator('.preset-card', { hasText: 'Gold Bar' }).click();
     await expect(page.getByLabel('Content')).toHaveValue('New warp');
     await expect(await openExactPosition(page)).toHaveValue('200');
     await expect(page.getByLabel('Position Y', { exact: true })).toHaveValue('200');
