@@ -10,6 +10,7 @@ import {
   type AnimationPhase,
   type AnimationRunResult,
 } from './animation-run';
+import { exportFilename } from './filename';
 
 export { isExportCancelled };
 
@@ -57,7 +58,7 @@ export async function exportAnimation(
   const extension = options.format;
   return {
     blob: new Blob([new Uint8Array(result.bytes).buffer], { type: mime }),
-    filename: `${safeFilename(document.name)}.${extension}`,
+    filename: exportFilename(document, extension),
     width: result.width,
     height: result.height,
     frameCount: result.frameCount,
@@ -180,7 +181,3 @@ export function downloadAnimation(result: AnimationExport): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-function safeFilename(name: string): string {
-  const cleaned = name.trim().replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '');
-  return cleaned || 'wordwarp';
-}
