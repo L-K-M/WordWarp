@@ -36,6 +36,8 @@ interface DocumentCanvasProps {
   onTransform?: (id: string, transform: Transform) => void;
   onTransformEnd?: () => void;
   interactionEnabled?: boolean;
+  /** Shown as an action when the document has no elements yet. */
+  onAddText?: () => void;
   onRendered?: (width: number, height: number) => void;
   onRendererError?: (message: string) => void;
 }
@@ -72,6 +74,7 @@ export function DocumentCanvas({
   onTransform,
   onTransformEnd,
   interactionEnabled = true,
+  onAddText,
   onRendered,
   onRendererError,
 }: DocumentCanvasProps) {
@@ -331,7 +334,14 @@ export function DocumentCanvas({
       </svg>
       <span className="renderer-badge">{backend === 'webgl2' ? 'WEBGL2' : '2D FALLBACK'}</span>
       {error && <span className="render-error">{error}</span>}
-      {document.elements.length === 0 && <span className="empty-canvas-label">Add a text layer to begin</span>}
+      {document.elements.length === 0 && (
+        <div className="empty-canvas">
+          <span className="empty-canvas-label">Nothing on the canvas yet</span>
+          {onAddText && (
+            <button className="orb orb-xs orb-lime" type="button" onClick={onAddText}>Add Text</button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

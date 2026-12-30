@@ -580,12 +580,39 @@ export function App() {
   };
 
   const applyPreset = (preset: Preset) => {
-    if (!selectedElement) return;
+    if (selectedElement) {
+      updateDocument(`Apply ${preset.name}`, (draft) => {
+        const element = draft.elements.find((candidate) => candidate.id === selectedElement.id);
+        if (element?.type !== 'text' && element?.type !== 'shape') return;
+        applyPresetToElement(element, preset);
+      });
+      return;
+    }
+    // With nothing selected the style still has somewhere useful to go: the topmost visible,
+    // unlocked layer, or a fresh text layer in an empty document. Silently doing nothing left the
+    // 125-card rack looking broken after a click on empty canvas.
+    const target = [...document.elements].reverse().find((element) =>
+      (element.type === 'text' || element.type === 'shape') && element.visible && !element.locked);
+    if (target) {
+      selectElement(target.id);
+      updateDocument(`Apply ${preset.name}`, (draft) => {
+        const element = draft.elements.find((candidate) => candidate.id === target.id);
+        if (element?.type !== 'text' && element?.type !== 'shape') return;
+        applyPresetToElement(element, preset);
+      });
+      return;
+    }
+    if (document.elements.some((element) => element.type === 'text' || element.type === 'shape')) {
+      pushToast('Select an unlocked layer to apply this style', 'info');
+      return;
+    }
+    const element = createDefaultTextElement();
+    element.name = 'Text 1';
+    applyPresetToElement(element, preset);
     updateDocument(`Apply ${preset.name}`, (draft) => {
-      const element = draft.elements.find((candidate) => candidate.id === selectedElement.id);
-      if (element?.type !== 'text' && element?.type !== 'shape') return;
-      applyPresetToElement(element, preset);
+      draft.elements.push(element);
     });
+    selectElement(element.id);
   };
 
   /**
@@ -1021,7 +1048,18 @@ export function App() {
               </button>
             ))}
           </div>
-          {visiblePresets.length === 0 && <p className="foundation-note">No styles match this search.</p>}
+          {visiblePresets.length === 0 && (
+            <div className="foundation-note preset-empty">
+              <p>No styles match these filters.</p>
+              <button
+                className="orb orb-xs orb-aqua"
+                type="button"
+                onClick={() => { setPresetQuery(''); setPresetCategory('all'); }}
+              >
+                Clear filters
+              </button>
+            </div>
+          )}
         </aside>
 
         {/* Only the three-column desktop layout has a rack edge to drag: below 1051px the rack is
@@ -1080,6 +1118,7 @@ export function App() {
                 selectedElementId={selectedElementId}
                 zoom={zoom}
                 onSelect={selectElement}
+                onAddText={addText}
                 onTransformStart={isPlaying ? undefined : (id, gesture) => {
                   beginTransaction(GESTURE_LABELS[gesture], `${gesture}:${id}`);
                 }}
@@ -1291,8 +1330,12 @@ export function App() {
             </>
           ) : (
             <div className="no-selection">
-              <span>NO GOO SELECTED</span>
-              <p>Pick a text blob or a stamp on the canvas or in the layer strip to start squishing it.</p>
+              <span>Nothing selected</span>
+              <p>Select a layer on the canvas or in the layers strip, or start something new.</p>
+              <div className="no-selection-actions">
+                <button className="orb orb-xs orb-lime" type="button" onClick={addText}>Add Text</button>
+                <button className="orb orb-xs orb-aqua" type="button" onClick={() => focusPresetSearch()}>Browse styles</button>
+              </div>
             </div>
           )}
 

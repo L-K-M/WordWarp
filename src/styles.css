@@ -811,6 +811,16 @@ button:disabled {
   line-height: 1.5;
 }
 
+.preset-empty {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+
+.preset-empty p {
+  margin: 0;
+}
+
 .canvas-panel {
   display: grid;
   min-width: 0;
@@ -1009,8 +1019,7 @@ button:disabled {
 }
 
 .renderer-badge,
-.render-error,
-.empty-canvas-label {
+.render-error {
   position: absolute;
   z-index: 3;
 }
@@ -1040,13 +1049,24 @@ button:disabled {
   background: rgb(170 20 50 / 90%);
 }
 
-.empty-canvas-label {
+.empty-canvas {
+  position: absolute;
   top: 50%;
   left: 50%;
-  color: #5a6a72;
+  z-index: 3;
+  display: grid;
+  width: max-content;
+  max-width: 82%;
+  justify-items: center;
+  gap: 14px;
+  text-align: center;
+  transform: translate(-50%, -50%);
+}
+
+.empty-canvas-label {
+  color: #46565e;
   font-size: 17px;
   font-weight: 800;
-  transform: translate(-50%, -50%);
 }
 
 .zoom-strip {
@@ -1448,16 +1468,16 @@ button:disabled {
 }
 
 .no-selection {
-  padding: 56px 26px;
-  color: rgb(184 240 226 / 70%);
+  padding: 40px 24px;
+  color: var(--mint);
   text-align: center;
 }
 
 .no-selection span {
   color: var(--cream);
-  font-size: 18px;
+  font-size: 19px;
   font-weight: 800;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.02em;
   text-decoration: underline wavy rgb(255 95 176 / 60%) 2px;
   text-underline-offset: 5px;
 }
@@ -1465,6 +1485,14 @@ button:disabled {
 .no-selection p {
   font-size: 16px;
   line-height: 1.6;
+}
+
+.no-selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 18px;
 }
 
 /* ---------------------------------------------------------------------------
