@@ -16,6 +16,7 @@ import {
   type TextElement, type Transform,
 } from '../model/types';
 import { parseDocument } from '../model/schema';
+import { applyGestureToBaseTransform } from '../geometry/gesture-transform';
 import { applyInspectorAction, applyInspectorValue, buildInspector, createNativeAnimation, nativeAnimationKinds, type InspectorValue } from '../native/inspector';
 import { InspectorFields, InspectorSectionControls, InspectorStackCard } from '../ui/InspectorControls';
 import { stampAspect, stampOutline } from '../geometry/stamps';
@@ -85,6 +86,7 @@ export function App() {
   const [isUpdating, setIsUpdating] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const animationTimeRef = useRef(0);
+  const gestureStartRef = useRef<{ elementId: string; base: Transform; evaluated: Transform } | null>(null);
   const autosaveRef = useRef<AutosaveController | null>(null);
   const pendingSearchFocus = useRef(false);
   const stampButtonRef = useRef<HTMLButtonElement>(null);
@@ -830,9 +832,13 @@ export function App() {
     setExportProgress(0);
     try {
       const frameDocument = evaluateDocumentAtTime(document, animationTime);
+      const seconds = animationTime * animationDuration;
       const result = await exportPng(frameDocument, exportScale);
-      downloadPng(result);
-      pushToast(`Exported frame at ${(animationTime * animationDuration).toFixed(1)} s`, 'success');
+      downloadPng({
+        ...result,
+        filename: result.filename.replace(/\.png$/i, `-${seconds.toFixed(1)}s.png`),
+      });
+      pushToast(`Exported frame at ${seconds.toFixed(1)} s`, 'success');
     } catch (error) {
       pushToast(exportErrorMessage(error), 'error');
     } finally {
@@ -864,10 +870,9 @@ export function App() {
     }
   };
 
-  // Paused means frame zero, not wherever the loop happened to stop. The canvas is what a drag
-  // reads an element's starting transform from, and every track evaluates to the document's own
-  // values at zero -- so this is what stops a gesture on a paused bounce from writing the bounce's
-  // own offset back into the document as if the user had put it there.
+  // The canvas shows the scrubbed frame, including while paused so someone can edit any moment of
+  // the loop. Gestures solve in this preview space, so the transform handler maps their result
+  // back onto the document's own values instead of baking an animation's offset or scale into it.
   const previewDocument = evaluateDocumentAtTime(document, hasAnimations ? animationTime : 0);
   const fitZoomToViewport = () => {
     const viewport = window.document.querySelector('.canvas-viewport');
@@ -1115,55 +1120,71 @@ export function App() {
                 zoom={zoom}
                 onSelect={selectElement}
                 onTransformStart={isPlaying ? undefined : (id, gesture) => {
+                  const baseElement = document.elements.find((candidate) => candidate.id === id);
+                  const evaluatedElement = previewDocument.elements.find((candidate) => candidate.id === id);
+                  gestureStartRef.current = baseElement && evaluatedElement
+                    ? {
+                      elementId: id,
+                      base: structuredClone(baseElement.transform),
+                      evaluated: structuredClone(evaluatedElement.transform),
+                    }
+                    : null;
                   beginTransaction(GESTURE_LABELS[gesture], `${gesture}:${id}`);
                 }}
                 onTransform={isPlaying ? undefined : (id, transform) => {
+                  const start = gestureStartRef.current;
+                  const mapped = start && start.elementId === id
+                    ? applyGestureToBaseTransform(start.base, start.evaluated, transform)
+                    : transform;
                   updateDocument('Transform element', (draft) => {
                     const element = draft.elements.find((candidate) => candidate.id === id);
-                    if (element && !element.locked) element.transform = transform;
+                    if (element && !element.locked) element.transform = mapped;
                   });
                 }}
-                onTransformEnd={isPlaying ? undefined : commitTransaction}
+                onTransformEnd={isPlaying ? undefined : () => {
+                  gestureStartRef.current = null;
+                  commitTransaction();
+                }}
               />
             </div>
           </div>
 
           <div className="canvas-footer">
-          {hasAnimations && (
-            <MotionTimeline
-              duration={animationDuration}
-              time={animationTime}
-              onScrub={handleScrub}
-              onExportFrame={() => void handleExportFrame()}
-              exporting={isExporting}
-            />
-          )}
-          <div className="zoom-strip">
-            <button className="orb orb-xs orb-aqua" type="button" onClick={fitZoomToViewport}>Fit</button>
-            <button className="orb orb-xs orb-grape" type="button" onClick={() => setZoom(1)}>100%</button>
-            <button className="orb orb-xs orb-berry" type="button" onClick={() => setZoom(zoom - 0.1)} aria-label="Zoom out">−</button>
-            <output className="jelly-pill">{Math.round(zoom * 100)}%</output>
-            <button className="orb orb-xs orb-berry" type="button" onClick={() => setZoom(zoom + 0.1)} aria-label="Zoom in">+</button>
-            <button
-              type="button"
-              className={`orb orb-xs orb-lime ${isPlaying ? 'playing' : ''}`}
-              disabled={!hasAnimations}
-              title={hasAnimations ? undefined : 'Add an animated preset to preview motion'}
-              onClick={() => {
-                // Pausing shows frame zero rather than freezing where the loop stopped, so that
-                // a drag always reads the document's own transform. Rewinding here keeps the
-                // resume honest too: playback restarts from the frame that is on screen.
-                if (isPlaying) {
-                  animationTimeRef.current = 0;
-                  setAnimationTime(0);
-                }
-                setPlayRequested(!isPlaying);
-              }}
-              aria-pressed={isPlaying}
-            >
-              {isPlaying ? 'Pause' : 'Play'}
-            </button>
-          </div>
+            {hasAnimations && (
+              <MotionTimeline
+                duration={animationDuration}
+                time={animationTime}
+                onScrub={handleScrub}
+                onExportFrame={() => void handleExportFrame()}
+                exporting={isExporting}
+              />
+            )}
+            <div className="zoom-strip">
+              <button className="orb orb-xs orb-aqua" type="button" onClick={fitZoomToViewport}>Fit</button>
+              <button className="orb orb-xs orb-grape" type="button" onClick={() => setZoom(1)}>100%</button>
+              <button className="orb orb-xs orb-berry" type="button" onClick={() => setZoom(zoom - 0.1)} aria-label="Zoom out">−</button>
+              <output className="jelly-pill">{Math.round(zoom * 100)}%</output>
+              <button className="orb orb-xs orb-berry" type="button" onClick={() => setZoom(zoom + 0.1)} aria-label="Zoom in">+</button>
+              <button
+                type="button"
+                className={`orb orb-xs orb-lime ${isPlaying ? 'playing' : ''}`}
+                disabled={!hasAnimations}
+                title={hasAnimations ? undefined : 'Add an animated preset to preview motion'}
+                onClick={() => {
+                  // Pausing rewinds to frame zero, the document's own pose, and resuming starts
+                  // from the frame on screen. Scrubbed frames stay editable; the transform handler
+                  // maps each gesture back onto the document's own values.
+                  if (isPlaying) {
+                    animationTimeRef.current = 0;
+                    setAnimationTime(0);
+                  }
+                  setPlayRequested(!isPlaying);
+                }}
+                aria-pressed={isPlaying}
+              >
+                {isPlaying ? 'Pause' : 'Play'}
+              </button>
+            </div>
           </div>
         </main>
 

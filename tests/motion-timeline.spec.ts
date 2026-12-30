@@ -22,7 +22,7 @@ test('scrubs an animation, pauses playback and exports the current frame', async
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export frame' }).click();
   const download = await downloadPromise;
-  expect(download.suggestedFilename()).toMatch(/\.png$/);
+  expect(download.suggestedFilename()).toMatch(/-1\.0s\.png$/);
   await expect(page.locator('.toast').last()).toContainText('Exported frame at 1.0 s');
   await expect(page.getByRole('button', { name: 'Export frame' })).toBeEnabled();
 
