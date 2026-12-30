@@ -1,4 +1,4 @@
-import { boundsFromPoints, type Bounds } from '../../geometry/bounds';
+import { boundsFromPoints, unionBounds, type Bounds } from '../../geometry/bounds';
 import type { Point, WarpSpec } from '../../model/types';
 import type { TextContext } from '../../text/layout';
 import { mapWarpPoint } from '../../warp';
@@ -29,33 +29,115 @@ export function drawWarpedSurface(
   source: CanvasSurface,
   bounds: Bounds,
   warp: WarpSpec,
+  sourceBounds: Bounds = bounds,
+  legacySource: CanvasSurface = source,
 ): void {
+  const uMin = warpAxisEdge((sourceBounds.x - bounds.x) / bounds.width);
+  const uMax = warpAxisEdge((sourceBounds.x + sourceBounds.width - bounds.x) / bounds.width);
+  const vMin = warpAxisEdge((sourceBounds.y - bounds.y) / bounds.height);
+  const vMax = warpAxisEdge((sourceBounds.y + sourceBounds.height - bounds.y) / bounds.height);
+  const hasExtension = uMin < 0 || uMax > 1 || vMin < 0 || vMax > 1;
   if (isIdentityWarp(warp)) {
-    context.drawImage(source, bounds.x, bounds.y, bounds.width, bounds.height);
+    if (hasExtension) {
+      // New ink lives only outside the legacy layout box. Paint those strips from the extended
+      // surface first, then redraw the legacy surface exactly as before on top of the old box.
+      context.save();
+      context.beginPath();
+      context.rect(sourceBounds.x, sourceBounds.y, sourceBounds.width, sourceBounds.height);
+      context.rect(bounds.x, bounds.y, bounds.width, bounds.height);
+      context.clip('evenodd');
+      context.drawImage(source, sourceBounds.x, sourceBounds.y, sourceBounds.width, sourceBounds.height);
+      context.restore();
+    }
+    context.drawImage(legacySource, bounds.x, bounds.y, bounds.width, bounds.height);
     return;
   }
 
+  const baseColumns = warp.kind === 'mesh' ? Math.max(8, (warp.mesh?.cols ?? 4) * 4) : 24;
+  const baseRows = warp.kind === 'mesh' ? Math.max(6, (warp.mesh?.rows ?? 3) * 4) : 12;
+  const us = warpAxis(uMin, uMax, baseColumns);
+  const vs = warpAxis(vMin, vMax, baseRows);
+  const sourceAt = (u: number, v: number): Point => [
+    ((bounds.x + u * bounds.width - sourceBounds.x) / sourceBounds.width) * source.width,
+    ((bounds.y + v * bounds.height - sourceBounds.y) / sourceBounds.height) * source.height,
+  ];
+  const legacyAt = (u: number, v: number): Point => [u * legacySource.width, v * legacySource.height];
   const bleed = clipBleed(context);
-  const columns = warp.kind === 'mesh' ? Math.max(8, (warp.mesh?.cols ?? 4) * 4) : 24;
-  const rows = warp.kind === 'mesh' ? Math.max(6, (warp.mesh?.rows ?? 3) * 4) : 12;
-  for (let row = 0; row < rows; row += 1) {
-    for (let column = 0; column < columns; column += 1) {
-      const u0 = column / columns;
-      const u1 = (column + 1) / columns;
-      const v0 = row / rows;
-      const v1 = (row + 1) / rows;
-      const sourceTopLeft: Point = [u0 * source.width, v0 * source.height];
-      const sourceTopRight: Point = [u1 * source.width, v0 * source.height];
-      const sourceBottomRight: Point = [u1 * source.width, v1 * source.height];
-      const sourceBottomLeft: Point = [u0 * source.width, v1 * source.height];
-      const topLeft = toLocal(mapWarpPoint(u0, v0, warp), bounds);
-      const topRight = toLocal(mapWarpPoint(u1, v0, warp), bounds);
-      const bottomRight = toLocal(mapWarpPoint(u1, v1, warp), bounds);
-      const bottomLeft = toLocal(mapWarpPoint(u0, v1, warp), bounds);
-      drawImageTriangle(context, source, [sourceTopLeft, sourceTopRight, sourceBottomRight], [topLeft, topRight, bottomRight], bleed);
-      drawImageTriangle(context, source, [sourceTopLeft, sourceBottomRight, sourceBottomLeft], [topLeft, bottomRight, bottomLeft], bleed);
+  const drawCell = (
+    row: number,
+    column: number,
+    pointAt: (u: number, v: number) => Point,
+    surface: CanvasSurface,
+    cellBleed: number,
+  ) => {
+    const u0 = us[column]!;
+    const u1 = us[column + 1]!;
+    const v0 = vs[row]!;
+    const v1 = vs[row + 1]!;
+    const sourceTopLeft = pointAt(u0, v0);
+    const sourceTopRight = pointAt(u1, v0);
+    const sourceBottomRight = pointAt(u1, v1);
+    const sourceBottomLeft = pointAt(u0, v1);
+    const topLeft = toLocal(mapWarpPoint(u0, v0, warp), bounds);
+    const topRight = toLocal(mapWarpPoint(u1, v0, warp), bounds);
+    const bottomRight = toLocal(mapWarpPoint(u1, v1, warp), bounds);
+    const bottomLeft = toLocal(mapWarpPoint(u0, v1, warp), bounds);
+    drawImageTriangle(context, surface, [sourceTopLeft, sourceTopRight, sourceBottomRight], [topLeft, topRight, bottomRight], cellBleed);
+    drawImageTriangle(context, surface, [sourceTopLeft, sourceBottomRight, sourceBottomLeft], [topLeft, bottomRight, bottomLeft], cellBleed);
+  };
+  const legacyStart = us.findIndex((value) => value === 0);
+  const legacyEnd = legacyStart + baseColumns;
+  const legacyTop = vs.findIndex((value) => value === 0);
+  const legacyBottom = legacyTop + baseRows;
+  for (let row = 0; row < vs.length - 1; row += 1) {
+    for (let column = 0; column < us.length - 1; column += 1) {
+      if (row >= legacyTop && row < legacyBottom && column >= legacyStart && column < legacyEnd) continue;
+      drawCell(row, column, sourceAt, source, bleed);
     }
   }
+  for (let row = legacyTop; row < legacyBottom; row += 1) {
+    for (let column = legacyStart; column < legacyEnd; column += 1) drawCell(row, column, legacyAt, legacySource, bleed);
+  }
+}
+
+/**
+ * Snap a normalized edge within floating-point noise of 0 or 1 back onto the legacy bounds.
+ *
+ * `sourceWidth / pixelScaleX` can return 1 +/- 2.2e-16 for ordinary sizes, which must not create
+ * a hairline extra cell or an axis value out of order.
+ */
+function warpAxisEdge(value: number): number {
+  if (Math.abs(value) <= 1e-9) return 0;
+  if (Math.abs(value - 1) <= 1e-9) return 1;
+  return value;
+}
+
+/**
+ * Grid coordinates in the warp's own 0..1 space, extending past either end for ink overhang.
+ *
+ * The 0..1 interval always keeps the same number of cells as the legacy mesh, so every existing
+ * triangle vertex lands exactly where it did before. Extra strips subdivide evenly across the
+ * source window outside the layout box, where the warp mapping extrapolates or clamps gently.
+ * The source box always contains the layout box, so min <= 0 and max >= 1 by construction.
+ */
+export function warpAxis(min: number, max: number, steps: number): number[] {
+  const low = Math.min(0, warpAxisEdge(min));
+  const high = Math.max(1, warpAxisEdge(max));
+  const coordinates: number[] = [];
+  if (low < 0) {
+    const extra = Math.max(1, Math.ceil(-low * steps));
+    for (let index = 0; index < extra; index += 1) {
+      coordinates.push(low + (-low * index) / extra);
+    }
+  }
+  for (let index = 0; index <= steps; index += 1) coordinates.push(index / steps);
+  if (high > 1) {
+    const extra = Math.max(1, Math.ceil((high - 1) * steps));
+    for (let index = 1; index <= extra; index += 1) {
+      coordinates.push(1 + ((high - 1) * index) / extra);
+    }
+  }
+  return coordinates;
 }
 
 export function isIdentityWarp(warp: WarpSpec): boolean {
@@ -78,6 +160,40 @@ export function getWarpedBounds(bounds: Bounds, warp: WarpSpec): Bounds {
     }
   }
   return boundsFromPoints(points.filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y)));
+}
+
+/**
+ * The legacy warped box unioned with wherever the extra ink in `inkBounds` lands.
+ *
+ * Existing documents whose ink fits inside their legacy box get exactly `getWarpedBounds`.
+ * Ink outside the box is carried through the same normalized warp coordinates (past 0..1), so a
+ * cut glyph continues along its warp instead of being clipped or warped differently.
+ */
+export function getWarpedInkBounds(bounds: Bounds, inkBounds: Bounds, warp: WarpSpec): Bounds {
+  if (warp.kind === 'none') return inkBounds;
+  const base = getWarpedBounds(bounds, warp);
+  if (isIdentityWarp(warp)) return inkBounds;
+  if (
+    inkBounds.x === bounds.x &&
+    inkBounds.y === bounds.y &&
+    inkBounds.width === bounds.width &&
+    inkBounds.height === bounds.height
+  ) {
+    return base;
+  }
+  const points: Point[] = [];
+  for (let row = 0; row <= 12; row += 1) {
+    const localY = inkBounds.y + (row / 12) * inkBounds.height;
+    const v = (localY - bounds.y) / bounds.height;
+    for (let column = 0; column <= 24; column += 1) {
+      const localX = inkBounds.x + (column / 24) * inkBounds.width;
+      const u = (localX - bounds.x) / bounds.width;
+      const mapped = mapWarpPoint(u, v, warp);
+      points.push([bounds.x + mapped[0] * bounds.width, bounds.y + mapped[1] * bounds.height]);
+    }
+  }
+  const inkWarped = boundsFromPoints(points.filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y)));
+  return unionBounds(base, inkWarped) ?? base;
 }
 
 function drawImageTriangle(

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { PRESET_WARP_IDS, type WarpSpec } from '../model/types';
 import { isIdentityWarp } from '../render/fallback2d/warp';
 import { mapWarpPoint } from './index';
+import { mapMeshPoint } from './mesh';
 import { mapPathPoint } from './path';
 import { mapPerspectivePoint } from './perspective';
 
@@ -117,5 +118,16 @@ describe('path warp', () => {
 
     expect(point[0]).toBeCloseTo(0.5);
     expect(point[1]).toBeCloseTo(1);
+  });
+});
+
+describe('extended ink mapping', () => {
+  it('continues a mesh warp past its boundary cells instead of clamping every overhang to the edge', () => {
+    const mesh = { cols: 1, rows: 1, points: [0, 0, 2, 0, 0, 1, 2, 1] };
+    expect(mapMeshPoint(0.5, 0.5, mesh)).toEqual([1, 0.5]);
+    // Past both ends the same affine cell extrapolates continuously: u = 1.25 lands at x = 2.5,
+    // and u = -0.25 lands at x = -0.5.
+    expect(mapMeshPoint(1.25, 0.5, mesh).map((v) => Math.round(v * 100) / 100)).toEqual([2.5, 0.5]);
+    expect(mapMeshPoint(-0.25, 0.5, mesh).map((v) => Math.round(v * 100) / 100)).toEqual([-0.5, 0.5]);
   });
 });
