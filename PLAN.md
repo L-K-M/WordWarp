@@ -219,6 +219,8 @@ palette and the effect stack that reproduces it.
 | M6 | **Gunmetal** | `#2b2d33 #3f434c #5a5f6b #8a909c #c3c8d2` | Dark ramp → chisel bevel → thin `#0b0c0e` stroke → tight drop shadow |
 | M7 | **Rose Gold** | `#f7d4c4 #e8a08d #d97f68 #b85c47 #7d3423` | Ramp → smooth bevel → warm inner glow → soft shadow |
 | M8 | **Holographic Foil** | Iridescent hue sweep over normal: `#ff6ec7 #6ec7ff #6effb8 #fff36e` | Iridescence shader (hue = f(normal·view)) → gloss contour → white rim stroke |
+| M9 | **Champagne Hologram** | Warm gold/pearl sweep `#fffdf2 #f6e1a6 #d2aa5e #fff9e8` | Angular foil gradient → inner bevel → white-gold inner glow → satin → dark gold keyline → grain with sparkle track. *Animated: sparkle.* |
+| M10 | **Velvet Rope** | Burgundy satin `#8a1c38 #b22447 #5e0f24 #2f0712` + gold `#d9aa55` | Satin sheen → gold-highlighted inner bevel → engraved inner shadow → grain → gold keyline |
 
 ### 4.2 Synthwave / outrun
 
@@ -230,6 +232,7 @@ palette and the effect stack that reproduces it.
 | S4 | **Chrome & Magenta** | Original `chrome-ii` body + `#ff0090` glow | Chrome ramp fill → italic skew 12° → magenta outer glow → cyan drop shadow at 180° |
 | S5 | **Laser Beam** | `#39ff14 #00ffff #ffffff` | Thin stroke only → intense bloom → scanline post → chromatic aberration 2px |
 | S6 | **VHS Tracking** | `#ff0000 #00ffff #ffffff #1a1a1a` | Flat fill → RGB split ±3px → horizontal jitter bands → noise → soft vertical blur |
+| S7 | **Dial-Up Portal** | `#07202e #0b6a8a #c9f7ff #0d3950 #d7fbff` + `#24d6ff`/`#ff3fd0` | Banded cyan chrome → magenta and cyan glows → inner bevel → dark keyline → scanlines with rolling offset track. *Animated: scanline roll.* |
 
 ### 4.3 Y2K / 2000s
 
@@ -240,6 +243,8 @@ palette and the effect stack that reproduces it.
 | Y3 | **Bubble Inflate** | `#ff9ec7 #ff5fa2 #d61f69` | Inflate warp → pillow emboss → rim light → contact shadow |
 | Y4 | **Carbon Fibre** | `#1c1c1e #2c2c2e #3a3a3c` + gloss | Tiled weave texture → chisel bevel → sharp specular sweep |
 | Y5 | **Glitter Text** | `#ff69b4 #ffd700 #ffffff` + sparkle sprites | Flat fill → animated sparkle overlay (seeded) → soft glow. *Animated preset.* |
+| Y6 | **CD-ROM Deluxe** | `#eafcff #c6a4ff #ff9ad8 #9affdf #8fc7ff` | Angular rainbow disc fill → inner bevel → white inner glow → navy keyline → prism dispersion → hue-cycle track. *Animated: hue cycle.* |
+| Y7 | **Mall Fountain** | `#e4f5f0 #7aafb9 #3c607e #ffffff` (`calm-water`) | Calm-water ramp → inner bevel → white inner glow → blue keyline → reflection → slow specular sweep. *Animated: specular sweep.* |
 
 ### 4.4 1990s
 
@@ -274,6 +279,7 @@ drawn over the inside of it, so a shape reads as cut out and laid down rather th
 | N18 | **Airbrush Tee** | `#ffcf2e #ff4f9c #7a3fe0 #0f9fe8` | Two outer glows → sunset gradient → white inner glow → paint grain → overspray grain post. No stroke: a spray gun cannot draw one. Arch-up warp |
 | N19 | **Trapper Keeper** | `#ff2f86 #12bcd8` | Soft shadow → hard-edged diagonal colour panels → white satin sheen → inner bevel → dark keyline + white piping → reflection |
 | N20 | **Puffy Sticker** | `#fff3c2 #ffb03a #ff2f86` | Soft contact shadow → gloss gradient → deep pillow bevel → white inner glow → satin → 13px dark rim under a 10px white die-cut border → inflate warp |
+| N21 | **Maximum Presentation** | `#fff1bd #f59c37 #9b3037 #481f33` (`fire`) | Hard offset underlay → deep extrusion → Office fire ramp → inner bevel → warm inner glow → dark keyline → Stop warp |
 
 ### 4.4.1 Decorations
 
@@ -363,7 +369,8 @@ CRT Bloom, Film Grain, Distressed (mask by noise threshold), Chromatic Aberratio
 offset). **Cross-Polar Crystal** adds seeded mineral cells with dark extinction boundaries over an
 interference-colour field, chisel relief and a faceted Stop warp. **Satin Stitch Sampler** adds
 directional thread bundles, padded relief and a nested embroidered border with a gentle fabric-sag
-warp.
+warp. **Printer Jam** layers a cyan ink plate out of register under cream stock with aberration,
+glitch tears and grain.
 
 ### 4.7 Sweets / candy
 
