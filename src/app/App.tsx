@@ -1105,6 +1105,7 @@ export function App() {
                 zoom={zoom}
                 warpEditing={warpEditingActive}
                 canEditWarp={warpEditable && !isPlaying}
+                inspectorOpen={rightPanelOpen}
                 onToggleWarpEditing={toggleWarpEditing}
                 onSelect={selectElementFromUi}
                 onTransformStart={isPlaying ? undefined : (id, gesture) => {

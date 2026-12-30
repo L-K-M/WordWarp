@@ -241,8 +241,12 @@ test('edits perspective and path warps with yellow canvas handles', async ({ pag
   await expect(page.locator('.warp-handle')).toHaveCount(0);
   await expect(page.locator('[data-handle="nw"]')).toHaveCount(1);
   const canvasEdit = page.locator('.warp-edit-button');
-  await expect(canvasEdit).toContainText('Edit warp');
-  await canvasEdit.click();
+  const inspectorEdit = object.getByRole('button', { name: 'Edit warp', exact: true });
+  await expect(canvasEdit).toHaveCount(0);
+  await expect(inspectorEdit).toBeVisible();
+  await inspectorEdit.click();
+  await expect(canvasEdit).toContainText('Done');
+  await expect(canvasEdit).not.toHaveAttribute('aria-pressed');
   await expect(page.locator('.warp-handle')).toHaveCount(4);
   await expect(page.locator('[data-handle="nw"]')).toHaveCount(0);
   await expect(page.locator('[data-handle="rotate"]')).toHaveCount(1);
@@ -309,16 +313,69 @@ test('edits perspective and path warps with yellow canvas handles', async ({ pag
 
   await page.keyboard.press('Escape');
   await expect(page.locator('.warp-handle')).toHaveCount(0);
-  await expect(canvasEdit).toHaveAttribute('aria-pressed', 'false');
+  await expect(inspectorEdit).toHaveAttribute('aria-pressed', 'false');
+  await expect(canvasEdit).toHaveCount(0);
   await expect(page.locator('[data-handle="nw"]')).toHaveCount(1);
 
   // Clicking beside the text ends warp editing too, leaving the usual canvas.
-  await canvasEdit.click();
+  await inspectorEdit.click();
   await expect(page.locator('.warp-handle')).toHaveCount(4);
   const canvasBox = (await page.locator('canvas').boundingBox())!;
   await page.mouse.click(canvasBox.x + 6, canvasBox.y + canvasBox.height - 6);
   await expect(page.locator('.warp-handle')).toHaveCount(0);
   await expect(canvasEdit).toHaveCount(0);
+});
+
+test('keeps the canvas warp button screen-sized at 50% and 200% zoom', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('./');
+  const object = page.getByRole('tabpanel', { name: 'Object', exact: true });
+  await object.getByLabel('Warp type', { exact: true }).selectOption('perspective');
+  await object.getByRole('button', { name: 'Edit warp', exact: true }).click();
+  const button = page.locator('.warp-edit-button');
+  await expect(button).toContainText('Done');
+  const at100 = (await button.boundingBox())!;
+  for (let step = 0; step < 5; step += 1) await page.getByRole('button', { name: 'Zoom out' }).click();
+  await expect(page.locator('.zoom-strip output')).toHaveText('50%');
+  await page.waitForTimeout(220);
+  const at50 = (await button.boundingBox())!;
+  expect(Math.abs(at50.width - at100.width)).toBeLessThan(2);
+  expect(Math.abs(at50.height - at100.height)).toBeLessThan(2);
+  await page.getByRole('button', { name: '100%', exact: true }).click();
+  for (let step = 0; step < 10; step += 1) await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(page.locator('.zoom-strip output')).toHaveText('200%');
+  await page.waitForTimeout(220);
+  const at200 = (await button.boundingBox())!;
+  expect(Math.abs(at200.width - at100.width)).toBeLessThan(2);
+  expect(Math.abs(at200.height - at100.height)).toBeLessThan(2);
+});
+
+test('shows the canvas warp button only while the inspector is closed or editing', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('./');
+  const inspect = page.getByRole('button', { name: 'Inspect', exact: true });
+  await inspect.click();
+  const object = page.getByRole('tabpanel', { name: 'Object', exact: true });
+  await object.getByLabel('Warp type', { exact: true }).selectOption('perspective');
+  const canvasButton = page.locator('.warp-edit-button');
+  await expect(canvasButton).toHaveCount(0);
+  await inspect.click();
+  await expect(canvasButton).toContainText('Edit warp');
+  await expect(canvasButton).not.toHaveAttribute('aria-pressed');
+  await canvasButton.click();
+  await expect(canvasButton).toContainText('Done');
+  await expect(canvasButton).not.toHaveAttribute('aria-pressed');
+  await inspect.click();
+  await expect(canvasButton).toContainText('Done');
+  await expect(canvasButton).not.toHaveAttribute('aria-pressed');
+  await inspect.click();
+  await expect(canvasButton).toContainText('Done');
+  await canvasButton.click();
+  await expect(canvasButton).toContainText('Edit warp');
+  await inspect.click();
+  await expect(canvasButton).toHaveCount(0);
 });
 
 test('resizes, slants and rotates the selection from its handles', async ({ page }, testInfo) => {

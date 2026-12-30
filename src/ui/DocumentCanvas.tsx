@@ -43,6 +43,8 @@ interface DocumentCanvasProps {
   warpEditing?: boolean;
   /** Whether the selected text can enter warp editing when not playing or locked. */
   canEditWarp?: boolean;
+  /** Whether the inspector panel is open; the canvas button waits for phone or edit mode. */
+  inspectorOpen?: boolean;
   onToggleWarpEditing?: () => void;
   onSelect: (id: string | null) => void;
   onTransformStart?: (id: string, gesture: GestureKind) => void;
@@ -97,6 +99,7 @@ export function DocumentCanvas({
   zoom = 1,
   warpEditing = false,
   canEditWarp = false,
+  inspectorOpen = true,
   onToggleWarpEditing,
   onSelect,
   onTransformStart,
@@ -384,8 +387,12 @@ export function DocumentCanvas({
   const warpHitCss = warpHandleItems.length > 1
     ? Math.min(HANDLE_HIT_SIZE, Math.max(1.5, nearestPointGap(warpHandleItems.map((item) => item.position), unitsPerPixel) * 0.85))
     : HANDLE_HIT_SIZE;
-  const warpButtonStyle = canEditWarp && selectedFrame && selectedElement?.type === 'text'
-    ? warpEditButtonStyle(selectedFrame, document.canvas.width, document.canvas.height)
+  const showWarpEditButton = Boolean(
+    canEditWarp && onToggleWarpEditing && selectedFrame && selectedElement?.type === 'text'
+    && (warpEditing || !inspectorOpen),
+  );
+  const warpButtonStyle = showWarpEditButton && selectedFrame
+    ? warpEditButtonStyle(selectedFrame, document.canvas.width, document.canvas.height, zoom)
     : undefined;
 
   return (
@@ -467,11 +474,10 @@ export function DocumentCanvas({
           type="button"
           className={`warp-edit-button orb orb-xs ${warpEditing ? 'orb-sun active' : 'orb-aqua'}`}
           style={warpButtonStyle}
-          aria-pressed={warpEditing}
           title={warpEditing ? 'Finish editing warp' : 'Edit warp handles'}
           onClick={onToggleWarpEditing}
         >
-          Edit warp
+          {warpEditing ? 'Done' : 'Edit warp'}
         </button>
       )}
       <span className="renderer-badge">{backend === 'webgl2' ? 'WEBGL2' : '2D FALLBACK'}</span>
@@ -609,18 +615,26 @@ function nearestPointGap(points: Point[], unitsPerPixel: number): number {
   return Number.isFinite(minimum) ? minimum : HANDLE_HIT_SIZE;
 }
 
-function warpEditButtonStyle(frame: ElementFrame, width: number, height: number): CSSProperties {
+function warpEditButtonStyle(
+  frame: ElementFrame,
+  width: number,
+  height: number,
+  zoom: number,
+): CSSProperties {
   const corners = frameCorners(frame);
   const minX = Math.min(...corners.map((corner) => corner[0]));
   const minY = Math.min(...corners.map((corner) => corner[1]));
   // Sit above the box's top-left corner so the top-centre rotate handle and the yellow corners
-  // stay clear. Near the top edge, drop it below the box instead.
+  // stay clear. Near the top edge, drop it below the box instead. The artboard is scaled by the
+  // zoom, so scale the button back by the inverse to keep one screen size and hit target.
   const left = Math.min(78, Math.max(4, (minX / width) * 100));
   const top = Math.min(96, Math.max(4, (minY / height) * 100));
+  const shift = top < 16 ? 'translate(0, 10px)' : 'translate(0, calc(-100% - 12px))';
   return {
     left: `${left}%`,
     top: `${top}%`,
-    transform: top < 16 ? 'translate(0, 10px)' : 'translate(0, calc(-100% - 12px))',
+    transformOrigin: 'top left',
+    transform: `scale(${1 / Math.max(zoom, 0.01)}) ${shift}`,
   };
 }
 
