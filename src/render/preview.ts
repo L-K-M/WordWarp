@@ -4,6 +4,9 @@ import { renderDocument2d } from './fallback2d/renderer';
 import { WebGlPresenter } from './gl/presenter';
 import { get2dContext } from './surface';
 
+export type PreviewMode = 'full' | 'editing' | 'dragging';
+const INTERACTIVE_PIXELS = 400 * 210;
+
 export class PreviewRenderer {
   readonly backend: 'webgl2' | 'canvas2d';
   private readonly target: HTMLCanvasElement;
@@ -35,10 +38,17 @@ export class PreviewRenderer {
     this.backend = presenter ? 'webgl2' : 'canvas2d';
   }
 
-  render(document: WordWarpDocument): RenderResult {
-    resizeCanvas(this.target, document.canvas.width, document.canvas.height);
-    resizeCanvas(this.staging, document.canvas.width, document.canvas.height);
-    const result = renderDocument2d(this.stagingContext, document);
+  render(document: WordWarpDocument, mode: PreviewMode = 'full'): RenderResult {
+    const { width, height } = document.canvas;
+    // Budget the working surface independently of zoom and foldable display size.
+    // A 1200 × 630 document uses 400 × 210 while editing. Keep the same logical
+    // viewport and element frames for hit testing and the full-resolution pass.
+    const scale = mode === 'full' ? 1 : Math.min(1, Math.sqrt(INTERACTIVE_PIXELS / (width * height)));
+    const pixelsWide = Math.ceil(width * scale);
+    const pixelsHigh = Math.ceil(height * scale);
+    resizeCanvas(this.target, pixelsWide, pixelsHigh);
+    resizeCanvas(this.staging, pixelsWide, pixelsHigh);
+    const result = renderDocument2d(this.stagingContext, document, { scale });
     if (this.presenter) {
       this.presenter.present(this.staging);
     } else if (this.fallbackContext) {
