@@ -1948,7 +1948,12 @@ button:disabled {
      column takes its min-content width: left chunky, they pushed the whole app past a 320px
      viewport. They grow taller with the rest of the app but keep the desktop bump off their
      width, which is the axis with no room to spare here. */
-  .zoom-strip .orb-xs,
+  .zoom-strip .orb-xs {
+    min-width: 44px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
   .layer-actions .orb-xs {
     padding: 0 10px;
     font-size: 12px;
