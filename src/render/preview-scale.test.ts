@@ -20,11 +20,20 @@ describe('previewRasterScale', () => {
     expect(previewRasterScale(360, 16, 2, 1200, 630)).toBe(2);
   });
 
-  it('rounds dimensions down so the pixel cap is never exceeded', () => {
+  it('rounds dimensions down only when the pixel cap would be exceeded', () => {
     const scale = previewRasterScale(2268, 1, 1, 9000, 7000);
     const width = Math.round(9000 * scale);
     const height = Math.round(7000 * scale);
     expect(width * height).toBeLessThanOrEqual(4_000_000);
+  });
+
+  it('keeps the exact displayed scale for ordinary documents', () => {
+    const wide = previewRasterScale(840, 1, 1, 3000, 20);
+    expect(wide).toBe(840 / 3000);
+    expect(20 * wide).toBeCloseTo(5.6, 10);
+
+    const standard = previewRasterScale(841.3, 1, 1, 1200, 630);
+    expect(standard).toBe(841.3 / 1200);
   });
 
   it('caps the backing store for large documents', () => {
