@@ -63,6 +63,40 @@ test.describe('canvas chrome', () => {
     await expect.poll(async () => Math.round((await artboard.boundingBox())!.width)).toBe(initialWidth);
   });
 
+  test('gives every zoom strip button a touch target and fits the strip at 360px', async ({ page }) => {
+    for (const width of [390, 360]) {
+      await page.setViewportSize({ width, height: 760 });
+      await page.goto('./');
+      const metrics = await page.evaluate(() => {
+        const strip = document.querySelector('.zoom-strip');
+        if (!strip) throw new Error('Missing zoom strip');
+        const buttons = [...strip.querySelectorAll('button')].filter((button) => {
+          const styles = getComputedStyle(button);
+          return styles.display !== 'none' && styles.visibility !== 'hidden' && button.getBoundingClientRect().width > 0;
+        }).map((button) => {
+          const bounds = button.getBoundingClientRect();
+          return {
+            label: button.getAttribute('aria-label') || button.textContent?.trim() || 'button',
+            width: bounds.width,
+            height: bounds.height,
+            left: bounds.left,
+            right: bounds.right,
+          };
+        });
+        const rect = strip.getBoundingClientRect();
+        return { buttons, stripLeft: rect.left, stripRight: rect.right, scrollWidth: strip.scrollWidth, clientWidth: strip.clientWidth };
+      });
+      expect(metrics.buttons.length).toBe(5);
+      for (const button of metrics.buttons) {
+        expect(button.width, `${button.label} width at ${width}px`).toBeGreaterThanOrEqual(44);
+        expect(button.height, `${button.label} height at ${width}px`).toBeGreaterThanOrEqual(44);
+        expect(button.left, `${button.label} starts inside the strip at ${width}px`).toBeGreaterThanOrEqual(metrics.stripLeft - 0.5);
+        expect(button.right, `${button.label} ends inside the strip at ${width}px`).toBeLessThanOrEqual(metrics.stripRight + 0.5);
+      }
+      expect(metrics.scrollWidth, `zoom strip scrolls sideways at ${width}px`).toBeLessThanOrEqual(metrics.clientWidth + 1);
+    }
+  });
+
   test('fits the background heading inside its card', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('./');
