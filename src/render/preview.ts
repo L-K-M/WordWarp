@@ -4,6 +4,9 @@ import { renderDocument2d } from './fallback2d/renderer';
 import { WebGlPresenter } from './gl/presenter';
 import { get2dContext } from './surface';
 
+export type PreviewMode = 'full' | 'editing' | 'dragging';
+const INTERACTIVE_PIXELS = 400 * 210;
+
 export class PreviewRenderer {
   readonly backend: 'webgl2' | 'canvas2d';
   private readonly target: HTMLCanvasElement;
@@ -36,20 +39,26 @@ export class PreviewRenderer {
   }
 
   /**
-   * Draw the document for display at `scale` device pixels per document unit.
+   * Draw the document for display.
    *
-   * Preview rendering takes an explicit scale so a small on-screen artboard does not pay for
-   * full document resolution on every edit. The same fallback renderer and scale semantics the
-   * exporter uses apply here; only the target resolution is chosen for the screen.
+   * `displayScale` is the settled resolution in device pixels per document unit, so a small
+   * on-screen artboard does not pay for full document resolution on every edit. While an edit or a
+   * drag runs, a budget lowers it further, independently of zoom and foldable display size: a
+   * 1200 × 630 document uses 400 × 210. Every mode keeps the same logical viewport and element
+   * frames for hit testing. The renderer and its scale semantics are the exporter's; only the
+   * target resolution is chosen for the screen.
    */
-  render(document: WordWarpDocument, scale = 1): RenderResult {
-    const renderScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
-    const width = Math.max(1, Math.round(document.canvas.width * renderScale));
-    const height = Math.max(1, Math.round(document.canvas.height * renderScale));
-    const widthScale = width / document.canvas.width;
-    resizeCanvas(this.target, width, height);
-    resizeCanvas(this.staging, width, height);
-    const result = renderDocument2d(this.stagingContext, document, { scale: widthScale });
+  render(document: WordWarpDocument, mode: PreviewMode = 'full', displayScale = 1): RenderResult {
+    const { width, height } = document.canvas;
+    const settled = Number.isFinite(displayScale) && displayScale > 0 ? displayScale : 1;
+    const scale = mode === 'full'
+      ? settled
+      : Math.min(1, settled, Math.sqrt(INTERACTIVE_PIXELS / (width * height)));
+    const pixelsWide = Math.max(1, Math.round(width * scale));
+    const pixelsHigh = Math.max(1, Math.round(height * scale));
+    resizeCanvas(this.target, pixelsWide, pixelsHigh);
+    resizeCanvas(this.staging, pixelsWide, pixelsHigh);
+    const result = renderDocument2d(this.stagingContext, document, { scale: pixelsWide / width });
     if (this.presenter) {
       this.presenter.present(this.staging);
     } else if (this.fallbackContext) {

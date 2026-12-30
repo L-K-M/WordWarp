@@ -20,7 +20,7 @@ import {
 } from '../geometry/handles';
 import { applyMatrix, invertMatrix } from '../geometry/matrix';
 import type { Element as DocumentElement, Point, Transform, WordWarpDocument } from '../model/types';
-import { PreviewRenderer } from '../render/preview';
+import { PreviewRenderer, type PreviewMode } from '../render/preview';
 import { previewRasterScale } from '../render/preview-scale';
 import { ensureFontsForDocument } from '../text/fonts';
 
@@ -37,6 +37,8 @@ interface DocumentCanvasProps {
   onTransform?: (id: string, transform: Transform) => void;
   onTransformEnd?: () => void;
   interactionEnabled?: boolean;
+  /** Transient gestures have no host revision to acknowledge until committed. */
+  previewMode?: PreviewMode;
   onRendered?: (width: number, height: number) => void;
   onRendererError?: (message: string) => void;
 }
@@ -63,6 +65,7 @@ const SCALE_HANDLE_SIZE = 11;
 const ROTATE_HANDLE_SIZE = 13;
 const SKEW_HANDLE_SIZE = 11;
 const HANDLE_HIT_SIZE = 24;
+const PREVIEW_SETTLE_MS = 180;
 
 export function DocumentCanvas({
   document,
@@ -73,10 +76,13 @@ export function DocumentCanvas({
   onTransform,
   onTransformEnd,
   interactionEnabled = true,
+  previewMode = 'full',
   onRendered,
   onRendererError,
 }: DocumentCanvasProps) {
-  const deferredDocument = useDeferredValue(document);
+  const deferred = useDeferredValue(document);
+  // Native render acknowledgements belong to the exact document passed by the host.
+  const deferredDocument = onRendered ? document : deferred;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<DragState | null>(null);
   const pendingMoveRef = useRef<{ clientX: number; clientY: number; shiftKey: boolean } | null>(null);
@@ -96,6 +102,19 @@ export function DocumentCanvas({
   // Bumped when a bundled font finishes loading, so the swap from fallback face to real face
   // paints without waiting for the next document edit.
   const [fontsReady, setFontsReady] = useState(0);
+  // A native host hears of every drawing through `onRendered`. It lowers the resolution itself
+  // while an edit runs and settles on the document's own size, whatever the zoom.
+  const nativeHost = onRendered !== undefined;
+  // The web editor draws what the artboard shows on this screen.
+  const displayScale = nativeHost
+    ? 1
+    : previewRasterScale(
+      layoutWidth,
+      zoom,
+      pixelRatio,
+      deferredDocument.canvas.width,
+      deferredDocument.canvas.height,
+    );
 
   useEffect(() => {
     let cancelled = false;
@@ -111,7 +130,7 @@ export function DocumentCanvas({
     };
   }, [deferredDocument]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     try {
@@ -198,41 +217,42 @@ export function DocumentCanvas({
     };
   }, []);
 
-  useEffect(() => {
-    // An occluded webview suspends rAF indefinitely (headless CI, backgrounded
-    // window), so a timer backs it up -- whichever runs first does the pass.
-    let ran = false;
-    const run = () => {
-      if (ran) return;
-      ran = true;
+  useLayoutEffect(() => {
+    // Cancel pending detail work synchronously when a new preview replaces it.
+    let refinement: ReturnType<typeof setTimeout> | undefined;
+    const paint = (mode: PreviewMode) => {
       try {
-        const canvas = canvasRef.current;
-        const cssWidth = layoutWidth > 0 ? layoutWidth : canvas?.clientWidth ?? 0;
-        const scale = previewRasterScale(
-          cssWidth,
-          zoom,
-          pixelRatio,
-          deferredDocument.canvas.width,
-          deferredDocument.canvas.height,
-        );
-        const result = rendererRef.current?.render(deferredDocument, scale);
+        const result = rendererRef.current?.render(deferredDocument, mode, displayScale);
         if (!result) return;
         setFrames(Object.fromEntries(result.elementFrames));
         setError(null);
-        renderedRef.current?.(deferredDocument.canvas.width, deferredDocument.canvas.height);
+        const canvas = canvasRef.current;
+        const { width, height } = deferredDocument.canvas;
+        if (mode !== 'dragging') renderedRef.current?.(width, height);
+        if (mode === 'editing' && canvas && (canvas.width !== width || canvas.height !== height)) {
+          refinement = setTimeout(() => paint('full'), PREVIEW_SETTLE_MS);
+        }
       } catch (renderError) {
         const message = renderError instanceof Error ? renderError.message : 'Preview render failed';
         setError(message);
         rendererErrorRef.current?.(message);
       }
     };
+    // An occluded webview may suspend animation frames indefinitely.
+    let ran = false;
+    const run = () => {
+      if (ran) return;
+      ran = true;
+      paint(previewMode);
+    };
     const frame = requestAnimationFrame(run);
     const fallback = setTimeout(run, 250);
     return () => {
       cancelAnimationFrame(frame);
       clearTimeout(fallback);
+      clearTimeout(refinement);
     };
-  }, [deferredDocument, fontsReady, layoutWidth, pixelRatio, zoom]);
+  }, [deferredDocument, displayScale, fontsReady, previewMode]);
 
   const selectedElement = document.elements.find((element) => element.id === selectedElementId);
   const selectedFrame = selectedElementId ? frames[selectedElementId] : undefined;
@@ -310,6 +330,12 @@ export function DocumentCanvas({
   const continueDrag = (event: ReactPointerEvent<SVGElement | HTMLCanvasElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    // A command of a native host can end the drag at any time and has to see the latest position.
+    // Every move goes to such a host at once; it draws at most once per frame anyway.
+    if (nativeHost) {
+      applyDrag(drag, canvasPoint(event), event.shiftKey);
+      return;
+    }
     // Read the pointer once per event, but hand the renderer only the latest position at most
     // once per animation frame. High-rate mice and pens would otherwise run Immer, React and the
     // effect stack several times between two paints; the intermediate positions are never shown.
