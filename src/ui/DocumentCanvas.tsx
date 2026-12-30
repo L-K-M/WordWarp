@@ -633,6 +633,31 @@ export function DocumentCanvas({
     onTransformStart?.(element.id, handle ? gestureOf(handle) : 'move');
   };
 
+  const startHandleDrag = (
+    event: ReactPointerEvent<SVGGElement>,
+    element: DocumentElement,
+  ) => {
+    const frame = frames[element.id];
+    if (!frame) return;
+    const point = canvasPoint(event);
+    let nearest: { handle: Handle; distance: number } | null = null;
+    for (const handle of TRANSFORM_HANDLES) {
+      if (!handleFits(frame, handle, unitsPerPixel)) continue;
+      const position = handlePosition(frame, handle, unitsPerPixel);
+      const distance = Math.hypot(position[0] - point[0], position[1] - point[1]);
+      if (!nearest || distance < nearest.distance) nearest = { handle, distance };
+    }
+    if (!nearest) return;
+    const corners = frameCorners(frame);
+    const centreX = (corners[0][0] + corners[1][0] + corners[2][0] + corners[3][0]) / 4;
+    const centreY = (corners[0][1] + corners[1][1] + corners[2][1] + corners[3][1]) / 4;
+    const centreDistance = Math.hypot(centreX - point[0], centreY - point[1]);
+    // Overlapping touch targets choose the nearest handle; a touch in the middle of a small layer
+    // is closer to the layer centre than any handle, so it moves the layer instead.
+    const grabBody = hits(frame, point) && centreDistance < nearest.distance;
+    beginDrag(event, element, grabBody ? null : nearest.handle);
+  };
+
   const continueDrag = (event: ReactPointerEvent<SVGElement | HTMLCanvasElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
@@ -711,15 +736,14 @@ export function DocumentCanvas({
           onEditText?.(selectedElement.id);
         }}
         onDoubleClick={(event) => {
-          if (!onEditText) return;
           const point = canvasPoint(event);
           const target = [...document.elements].reverse().find((element) => {
             const frame = frames[element.id];
-            return element.visible && element.type === 'text' && frame !== undefined && hits(frame, point);
+            return element.visible && frame !== undefined && hits(frame, point);
           });
           if (!target) return;
           onSelect(target.id);
-          onEditText(target.id);
+          if (target.type === 'text' && !target.locked) onEditText?.(target.id);
         }}
         onPointerDown={(event) => {
           // A gesture in flight owns the canvas. Capture only redirects the pointer that opened
@@ -780,7 +804,7 @@ export function DocumentCanvas({
                   unitsPerPixel={unitsPerPixel}
                   boxAngle={boxAngle}
                   hitSize={coarsePointer ? COARSE_HANDLE_HIT_SIZE : HANDLE_HIT_SIZE}
-                  onGrab={(event) => beginDrag(event, selectedElement, handle)}
+                  onGrab={(event) => startHandleDrag(event, selectedElement)}
                 />
               ))}
           </g>
