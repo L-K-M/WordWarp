@@ -626,7 +626,12 @@ test('Android draws locally during a drag, commits once and refines the preview'
   await page.keyboard.down('Alt');
   await page.mouse.down();
   await page.mouse.move(x + 32, y, { steps: 8 });
-  await expect.poll(async () => (await outline.boundingBox())!.x).toBeCloseTo(box.x + 32, 0);
+  // WebKit includes different stroke extents in the SVG box while dragging.
+  // Its centre tracks the layer even when the outline grows on both sides.
+  await expect.poll(async () => {
+    const moved = (await outline.boundingBox())!;
+    return moved.x + moved.width / 2;
+  }).toBeCloseTo(box.x + box.width / 2 + 32, 1);
   await expect(canvas).toHaveAttribute('width', '400');
   expect(await events(page, 'state')).toHaveLength(0);
   await page.mouse.up();

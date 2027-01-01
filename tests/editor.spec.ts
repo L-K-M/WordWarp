@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import { decode } from 'fast-png';
 import { deflateSync, strToU8 } from 'fflate';
 
-import { STAMP_IDS } from '../src/model/types';
+import { STAMP_IDS, type WordWarpDocument } from '../src/model/types';
 
 test('picks a bundled display font and still exports a PNG', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
@@ -166,7 +166,10 @@ test('keeps incomplete size edits out of the autosaved document', async ({ page 
     try {
       const request = db.transaction('documents').objectStore('documents').getAll();
       return await new Promise<boolean>((resolve, reject) => {
-        request.onsuccess = () => resolve(JSON.stringify(request.result).includes('Recovered text'));
+        request.onsuccess = () => resolve((request.result as WordWarpDocument[]).some((doc) =>
+          doc.elements.some((element) =>
+            element.type === 'text' && element.text === 'Recovered text' && element.layout.size === 48),
+        ));
         request.onerror = () => reject(new Error(request.error?.message));
       });
     } finally {
