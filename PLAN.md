@@ -4,8 +4,9 @@
 > type. Compose elements on a canvas, export a genuinely transparent PNG — shadows and glows
 > included — plus animated APNG/GIF.
 
-**Status:** The package version is 0.1.0. No GitHub releases have been published. This document
-describes the design. [What is implemented](#what-is-implemented) lists differences in the current app.
+**Status:** See [the changelog](CHANGELOG.md) for version history and
+[GitHub Releases](https://github.com/L-K-M/WordWarp/releases) for downloads.
+This document describes the design. [What is implemented](#what-is-implemented) lists differences in the current app.
 **Repo:** `L-K-M/WordWarp` · **Branch:** `main`
 
 > **Naming note.** The brief calls the tool "WordWrap"; the repository is `WordWarp`. This document
@@ -17,7 +18,7 @@ describes the design. [What is implemented](#what-is-implemented) lists differen
 
 ## What is implemented
 
-WordWarp 0.1.0 is a client-only PWA, and the same canvas runs inside native macOS, Android and
+WordWarp is a client-only PWA, and the same canvas runs inside native macOS, Android and
 Ubuntu editors (see [Native editors](#native-editors-september-2026)). The sections that follow
 are the design it was built against. Where they describe more than the code holds, the code is
 what ships:

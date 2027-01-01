@@ -4,6 +4,35 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2027-01-01
+
+### Added
+
+- Keep multiple projects in the web editor. Open, rename, duplicate or delete
+  a project, and save or open a `.wordwarp` file to move it between devices.
+- Scrub the animation timeline and export the selected frame. Copy a PNG
+  directly to the clipboard in supported browsers.
+- Pin favourite styles, try Surprise Me and explore seven new looks.
+- Edit perspective and path warps on the canvas and use alignment guides
+  to position layers.
+
+### Changed
+
+- Existing files keep the same document format. Path warps, bevel lighting
+  and gradients now render more accurately, so older designs can look
+  different. Review them before re-exporting.
+- High-resolution exports scale grain, scanlines and offsets with the artwork.
+  Animated exports show progress and can be cancelled.
+
+### Fixed
+
+- Keep shadows, glows and artwork that extend beyond the canvas in cropped
+  exports. Report unsupported exports instead of silently clipping text.
+- Protect saved work when storage becomes unavailable, another tab edits
+  the same project or a newer version of WordWarp saved a backup.
+- Keep native recovery files when a save fails. Improve undo, touch gestures
+  and access to controls on narrow screens.
+
 ## [0.1.0] - 2026-12-28
 
 ### Added
@@ -27,4 +56,5 @@ All notable changes to this project are documented here. The format follows
 - `scripts/release.sh` over the shared lkm-release engine; README version
   marker kept in step.
 
+[0.2.0]: https://github.com/L-K-M/WordWarp/releases/tag/v0.2.0
 [0.1.0]: https://github.com/L-K-M/WordWarp/releases/tag/v0.1.0
