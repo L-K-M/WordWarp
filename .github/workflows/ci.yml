@@ -229,7 +229,8 @@ jobs:
             native/android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Ensure required Android SDK packages
-        run: "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'"
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.1' 'build-tools;37.0.0'
 
       - name: Install locked dependencies, build APK, and lint
         run: |

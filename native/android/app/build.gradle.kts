@@ -7,7 +7,7 @@ val appVersion = groovy.json.JsonSlurper().parse(rootProject.file("../../package
 
 android {
     namespace = "ch.lkmc.wordwarp.android"
-    compileSdk = 37
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
     defaultConfig {
         applicationId = "ch.lkmc.wordwarp.android"
         minSdk = 26
