@@ -74,9 +74,9 @@ test.describe('workspace proportions', () => {
   test('uses the tablet canvas width for a larger artboard', async ({ page }) => {
     await page.setViewportSize({ width: 1024, height: 768 });
     await page.goto('./');
-    const widths = await page.evaluate(() => {
+    const widths = await page.locator('.render-artboard').evaluate((node) => {
       const viewport = document.querySelector('.canvas-viewport')!;
-      const artboard = document.querySelector('.render-artboard')!.getBoundingClientRect();
+      const artboard = node.getBoundingClientRect();
       return { overflow: viewport.scrollWidth - viewport.clientWidth, artboard: artboard.width };
     });
     expect(widths.overflow).toBeLessThanOrEqual(1);
