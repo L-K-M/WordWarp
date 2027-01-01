@@ -63,9 +63,8 @@ an Android debug APK, an Ubuntu 24.04 `.deb`, and a GNOME-runtime `.flatpak`
 bundle under `artifacts/native/` (`scripts/build-linux.sh --flatpak` builds both
 Linux packages in one go). `scripts/build-rpm.sh <file.deb>` repacks the `.deb` as an
 `.rpm` for Fedora and openSUSE. Each platform has its own SDK/runtime
-requirements, described in the native build instructions. CI builds all
-targets with downloadable checksums, the Apple silicon and Intel Mac variants only for releases
-and when started by hand.
+requirements, described in the native build instructions. CI provides downloadable checksums.
+The Apple silicon and Intel jobs run for changes affecting the Mac app, manual runs and releases.
 
 ## Deployment
 
