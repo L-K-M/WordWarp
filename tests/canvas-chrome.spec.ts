@@ -67,9 +67,7 @@ test.describe('canvas chrome', () => {
     for (const width of [390, 360]) {
       await page.setViewportSize({ width, height: 760 });
       await page.goto('./');
-      const metrics = await page.evaluate(() => {
-        const strip = document.querySelector('.zoom-strip');
-        if (!strip) throw new Error('Missing zoom strip');
+      const metrics = await page.locator('.zoom-strip').evaluate((strip) => {
         const buttons = [...strip.querySelectorAll('button')].filter((button) => {
           const styles = getComputedStyle(button);
           return styles.display !== 'none' && styles.visibility !== 'hidden' && button.getBoundingClientRect().width > 0;

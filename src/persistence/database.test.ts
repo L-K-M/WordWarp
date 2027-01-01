@@ -35,6 +35,12 @@ function stubLocalStorageOnly(): Map<string, string> {
   return storage;
 }
 
+function stubFallbackLock() {
+  const request = vi.fn((_name: string, run: () => Promise<void>) => run());
+  vi.stubGlobal('navigator', { locks: { request } });
+  return request;
+}
+
 describe('document persistence', () => {
   it('round-trips the active validated document', async () => {
     const document = createDefaultDocument({
@@ -109,6 +115,87 @@ describe('document persistence', () => {
     }
   });
 
+  it('refuses a stale active or selected copy when the same project has a future fallback', async () => {
+    const document = createDefaultDocument();
+    await saveDocument(document);
+    const future = JSON.stringify({ ...document, version: 9999 });
+    const removeItem = vi.fn();
+    vi.stubGlobal('localStorage', { getItem: () => future, removeItem });
+    try {
+      await expect(loadActiveDocument()).rejects.toThrow('newer version');
+      await expect(loadSavedProject(document.id)).rejects.toThrow('newer version');
+      const other = createDefaultDocument();
+      await addProject(other);
+      expect(await loadActiveDocument()).toEqual(other);
+      expect(await loadSavedProject(other.id)).toEqual(other);
+      expect(removeItem).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('preserves an edit made to the fallback while IndexedDB commits', async () => {
+    stubFallbackLock();
+    const document = createDefaultDocument();
+    const edited = JSON.stringify({ ...document, name: 'Edited in the other tab' });
+    const getItem = vi.fn(() => edited).mockReturnValueOnce(JSON.stringify(document));
+    const removeItem = vi.fn();
+    vi.stubGlobal('localStorage', { getItem, removeItem });
+    try {
+      await saveDocument(document);
+      expect(getItem).toHaveBeenCalledTimes(2);
+      expect(removeItem).not.toHaveBeenCalled();
+      // A later autosave must not discard the other tab's copy either.
+      await saveDocument({ ...document, name: 'Next edit' }, document.meta.modified);
+      expect(removeItem).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('preserves a replacement backup while a confirmed deletion waits for the lock', async () => {
+    const document = createDefaultDocument();
+    await saveDocument(document);
+    let saved: string | null = JSON.stringify(document);
+    const edited = JSON.stringify({ ...document, name: 'Other tab' });
+    stubFallbackLock().mockImplementationOnce((_name, run) => {
+      saved = edited;
+      return run();
+    });
+    vi.stubGlobal('localStorage', {
+      getItem: () => saved,
+      removeItem: () => { saved = null; },
+    });
+    try {
+      await deleteSavedProject(document.id);
+      expect(saved).toBe(edited);
+      vi.stubGlobal('navigator', {});
+      await deleteSavedProject(document.id);
+      expect(saved).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('only clears an unchanged fallback under the shared lock', async () => {
+    const document = createDefaultDocument();
+    const removeItem = vi.fn();
+    const request = stubFallbackLock();
+    vi.stubGlobal('localStorage', { getItem: () => JSON.stringify(document), removeItem });
+    try {
+      request.mockRejectedValueOnce(new DOMException('Blocked', 'SecurityError'));
+      await saveDocument(document);
+      expect(removeItem).not.toHaveBeenCalled();
+      await saveDocument(document);
+      expect(removeItem).toHaveBeenCalledExactlyOnceWith('wordwarp:document');
+      vi.stubGlobal('navigator', {});
+      await saveDocument(document);
+      expect(removeItem).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('rejects a stale save when both tab edits have the same modified timestamp', async () => {
     const original = createDefaultDocument({
       documentId: 'same-millisecond-document',
@@ -130,6 +217,7 @@ describe('document persistence', () => {
   });
 
   it('keeps the only project of a browser without IndexedDB when another one is added', async () => {
+    const request = stubFallbackLock();
     const storage = stubLocalStorageOnly();
     const project = (name: string) => {
       const document = createDefaultDocument({
@@ -155,6 +243,7 @@ describe('document persistence', () => {
       await deleteSavedProject('first');
       await addProject(project('Second'));
       expect((await listSavedProjects()).map((entry) => entry.name)).toEqual(['Second']);
+      expect(request.mock.calls.map(([name]) => name)).toEqual(Array<string>(5).fill('wordwarp:document'));
     } finally {
       await resetDatabaseForTests();
       vi.unstubAllGlobals();

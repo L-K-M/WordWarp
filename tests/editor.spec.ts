@@ -41,6 +41,10 @@ test('first edit replaces the untouched starter text', async ({ page }, testInfo
   } else {
     await content.click();
   }
+  // Touch selection is restored on the first animation frame after pointer-up.
+  await expect.poll(() => content.evaluate((field: HTMLTextAreaElement) =>
+    field.value.slice(field.selectionStart, field.selectionEnd),
+  )).toBe('WordWarp');
   await page.keyboard.type('Mia turns 7!');
 
   await expect(content).toHaveValue('Mia turns 7!');
