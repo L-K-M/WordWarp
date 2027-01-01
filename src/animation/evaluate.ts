@@ -81,7 +81,10 @@ function applyTrack(element: AnimatedElement, source: AnimatedElement, track: An
     // there is nothing here to bend -- the track stays a no-op rather than an error, so a preset
     // carrying one can still be applied to a stamp for the rest of its stack.
     if (element.type !== 'text' || source.type !== 'text') return;
-    element.warp.adj[1] = phase;
+    // A paused preview evaluates at zero. Keep the authored phase, including
+    // the upper endpoint of 1, and wrap only when the sweep passes it.
+    const swept = source.warp.adj[1] + phase;
+    element.warp.adj[1] = swept > 1 ? swept - 1 : swept;
     element.warp.bend = clamp(source.warp.bend + cycle * amount, -2, 2);
   } else if (track.kind === 'neonFlicker') {
     const noise = loopingNoise(track.seed, phase);
