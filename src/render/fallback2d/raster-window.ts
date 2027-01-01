@@ -94,28 +94,9 @@ export function rasterWindow(input: RasterWindowInput): RasterWindow {
     bottom = coverBottom;
   }
 
-  // A visible slice larger than the backing-store limit cannot satisfy both constraints. Prefer a
-  // bounded canvas in that degenerate case; normal previews and exports are already smaller than
-  // the limit, so the tight window above is what their coverings use.
-  if (right - left > input.limits.side) {
-    const width = Math.min(input.limits.side, fullWidth);
-    left = Math.min(coverLeft, fullWidth - width);
-    right = left + width;
-  }
-  if (bottom - top > input.limits.side) {
-    const height = Math.min(input.limits.side, fullHeight);
-    top = Math.min(coverTop, fullHeight - height);
-    bottom = top + height;
-  }
-
-  if ((right - left) * (bottom - top) > input.limits.area) {
-    // A visible slice this close to the area limit has no whole-pixel covering window inside it.
-    // Keep the allocation bounded rather than recreating the oversized canvas it was meant to avoid.
-    const shrink = Math.sqrt(input.limits.area / ((right - left) * (bottom - top)));
-    const width = Math.max(1, Math.floor((right - left) * shrink));
-    const height = Math.max(1, Math.floor((bottom - top) * shrink));
-    right = left + width;
-    bottom = top + height;
+  if (right - left > input.limits.side || bottom - top > input.limits.side
+    || (right - left) * (bottom - top) > input.limits.area) {
+    throw new Error('The visible text exceeds the canvas limit. Shorten the text or reduce the resolution.');
   }
 
   return {

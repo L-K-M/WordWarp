@@ -137,6 +137,10 @@ function drawTextElement(
   const window = isIdentityWarp(element.warp)
     ? oversizedSourceWindow(sourceBounds, pixelScaleX, pixelScaleY, matrix, renderBounds)
     : null;
+  if (!window && (sourceWidth > CANVAS_SIDE_LIMIT || sourceHeight > CANVAS_SIDE_LIMIT
+    || sourceWidth * sourceHeight > CANVAS_AREA_LIMIT)) {
+    throw new Error('This text exceeds the canvas limit. Shorten the text or remove its warp.');
+  }
   const source = createCanvasSurface(window?.pixelWidth ?? sourceWidth, window?.pixelHeight ?? sourceHeight);
   const sourceContext = get2dContext(source);
   sourceContext.setTransform(

@@ -73,6 +73,15 @@ describe('rasterWindow', () => {
     expect(window.offsetY + window.height).toBeGreaterThanOrEqual(109);
   });
 
+  it('refuses to discard visible pixels when even the tight window exceeds either limit', () => {
+    const size = { width: 20_000, height: 10_000 };
+    for (const visible of [{ width: 18_000, height: 100 }, { width: 9000, height: 9000 }]) {
+      expect(() => rasterWindow({
+        ...size, scaleX: 1, scaleY: 1, visible: { x: 0, y: 0, ...visible }, limits,
+      })).toThrow(/visible text/i);
+    }
+  });
+
   it('uses a harmless one-pixel window when the visible slice misses the source', () => {
     const window = rasterWindow({
       width: 30_000,

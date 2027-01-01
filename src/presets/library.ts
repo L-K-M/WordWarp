@@ -601,9 +601,7 @@ export const BUILT_IN_PRESETS: Preset[] = [
     stroke(2, '#120826'),
   ], warp('textSlantUp', 0.35), ['chrome', 'outrun', 'horizon', 'banded']),
   definePreset('neon-grid', 'Neon Grid', 'synthwave', ['#00ffff', '#ff00ff', '#191970', '#0d0221'], [
-    // The dark face is opaque so the cyan outline and both glows draw from a full-coverage
-    // silhouette; a translucent face lowers the coverage their masks are measured from. The dark
-    // interior still reads as an unlit tube, which is what a neon sign is between its lines.
+    // The dark interior keeps the tube legible against a light background.
     glow('#ff00ff', 38, 0.65), glow('#00ffff', 17, 0.95), fill(solid('#0a1730')), stroke(4, '#00ffff'),
   ], none(), ['neon', 'cyan']),
   definePreset('miami-vice', 'Miami Vice', 'synthwave', ['#40e0d0', '#ff7f50', '#fc8eac', '#98fb98'], [
@@ -613,8 +611,6 @@ export const BUILT_IN_PRESETS: Preset[] = [
     shadow('#00e7ff', 12, 5, 0.75), glow('#ff0090', 30, 0.75), fill(ramp('chrome-ii')), bevel(8),
   ], warp('textSlantUp', 0.32), ['chrome', 'pink']),
   definePreset('laser-beam', 'Laser Beam', 'synthwave', ['#39ff14', '#00ffff', '#ffffff', '#071018'], [
-    // Opaque dark green face so the white line, inner green glow and cyan bloom have full geometry
-    // to work from, and the letter stays readable on a light page as well as a dark one.
     glow('#00ffff', 34, 0.8), fill(solid('#0b2310')), innerGlow('#39ff14', 10, 0.55),
     stroke(3, '#eafff2'), post('scanlines', { amount: 0.16, period: 4 }, 0.5),
   ], none(), ['laser', 'green']),

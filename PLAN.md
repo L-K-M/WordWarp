@@ -4,8 +4,8 @@
 > type. Compose elements on a canvas, export a genuinely transparent PNG — shadows and glows
 > included — plus animated APNG/GIF.
 
-**Status:** Version 0.1.0 is released. This document is the design reference, not a description
-of the code; [What is implemented](#what-is-implemented) says where the two differ.
+**Status:** The package version is 0.1.0. No GitHub releases have been published. This document
+describes the design. [What is implemented](#what-is-implemented) lists differences in the current app.
 **Repo:** `L-K-M/WordWarp` · **Branch:** `main`
 
 > **Naming note.** The brief calls the tool "WordWrap"; the repository is `WordWarp`. This document
@@ -34,14 +34,18 @@ what ships:
 - **Stack**: React 19, Zustand 5 with Immer, Zod 4, Vite 8 (Rolldown), Tailwind v4 beside a
   hand-written stylesheet, UPNG.js, gifenc, fast-png and idb. Radix and react-colorful are not
   in the code.
-- **Persistence** autosaves one active document to IndexedDB. There is no list of recent
-  documents and no thumbnail store. A `.wordwarp` file is plain JSON, not a zip.
+- **Persistence** saves several projects to IndexedDB, lists them for opening, renaming,
+  duplicating and deleting, and autosaves the active project. There is no thumbnail store.
+  A `.wordwarp` file is plain JSON with no zip container. It can be downloaded or opened, and
+  opening gives it a new identity and rejects files over 5 MB.
 - **Sharing** puts the deflated document in the URL fragment, up to 8,000 characters.
-- **Export** renders a PNG in a worker, with a main-thread fallback, and the frames of an APNG or
-  GIF on the main thread, encoded in a worker. One canvas may hold up to 16,384 pixels a side and
-  64 megapixels; beyond 4,096 pixels a side or 16.7 megapixels the image is tiled, and a
-  reflection effect is refused there. The file is downloaded through a link. There is no
-  save-file picker and no copy-to-clipboard export.
+- **Export** renders a PNG in a worker, with a main-thread fallback. APNG and GIF render and encode
+  in an animation worker, with a main-thread fallback. Animated exports report rendering and
+  encoding progress and can be cancelled. Copy PNG writes the rendered image to the clipboard
+  where ClipboardItem and `navigator.clipboard.write` are available. One canvas may hold up to
+  16,384 pixels a side and 64 megapixels. Beyond 4,096 pixels a side or 16.7 megapixels the image
+  is tiled, and a reflection effect is refused there. The file is downloaded through a link. There
+  is no save-file picker.
 - **Animation** is 14 procedural track kinds, evaluated on the CPU. There is no staggering by
   character.
 - **Testing** covers Chromium and WebKit, not Firefox. The interface is English only.
@@ -1185,7 +1189,8 @@ equals the value at `t=0`.
 
 Planned defaults were 24 fps, 2 s loop, 48 frames. What ships is 12 fps over the same 2 s loop —
 24 frames — and no frame-rate control is exposed yet, so `exportAnimation`'s own default is the
-only rate a user can get. UI shows an estimated file size live and warns past 5 MB.
+only rate a user can get. The export UI reports rendering and encoding progress and offers a
+cancel action for animated exports.
 
 Frames render sequentially into the same FBO chain, but memory is **not** bounded at one frame:
 APNG builds a single palette across the whole sequence, so `UPNG.encode` cannot start until the

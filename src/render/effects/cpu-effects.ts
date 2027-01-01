@@ -742,6 +742,12 @@ function drawReflection(output: CanvasSurface, offset: number, heightRatio: numb
   context.drawImage(layer, 0, 0);
 }
 
+export function scanlineOffset(offset: number, basePeriod: number, scale: number): number {
+  // Keep the logical row chosen at 1x, then map it into the rendered period.
+  const period = Math.max(2, Math.round(basePeriod * scale));
+  return Math.round(Math.round(offset * basePeriod) * period / basePeriod);
+}
+
 function applyPostEffect(
   context: ReturnType<typeof get2dContext>,
   effect: PostEffect,
@@ -771,7 +777,7 @@ function applyPostEffect(
     const basePeriod = Math.max(2, Math.round(numericParam(effect, 'period', 4)));
     const lineWidth = Math.max(1, Math.round(scale));
     const period = Math.max(2, Math.round(basePeriod * scale));
-    const lineOffset = Math.round(numericParam(effect, 'offset', 0) * basePeriod) * lineWidth;
+    const lineOffset = scanlineOffset(numericParam(effect, 'offset', 0), basePeriod, scale);
     for (let y = 0; y < height; y += 1) {
       if (modulo(y + options.originY - lineOffset, period) >= lineWidth) continue;
       for (let x = 0; x < width; x += 1) {
