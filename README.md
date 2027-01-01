@@ -64,7 +64,8 @@ bundle under `artifacts/native/` (`scripts/build-linux.sh --flatpak` builds both
 Linux packages in one go). `scripts/build-rpm.sh <file.deb>` repacks the `.deb` as an
 `.rpm` for Fedora and openSUSE. Each platform has its own SDK/runtime
 requirements, described in the native build instructions. CI builds all
-targets, including Apple silicon and Intel Mac variants, with downloadable checksums.
+targets with downloadable checksums, the Apple silicon and Intel Mac variants only for releases
+and when started by hand.
 
 ## Deployment
 
