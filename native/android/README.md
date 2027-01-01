@@ -14,7 +14,7 @@ npm ci
 npm run build:android
 ```
 
-The build script requires Java 17 and an Android SDK with platform 37.0 and build
+The build script requires Java 17 and an Android SDK with platform 37.1 and build
 tools 37.0.0. It discovers the usual macOS SDK location; elsewhere set
 `ANDROID_HOME`. The checksum-verified Gradle 9.9.4 wrapper downloads the pinned
 AGP 9.5.3, Kotlin 2.5.0 and AndroidX dependencies on its first run.
