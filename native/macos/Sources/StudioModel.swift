@@ -53,6 +53,7 @@ final class StudioModel: NSObject, ObservableObject, WKNavigationDelegate {
     private var loadTimeout: DispatchWorkItem?
     /** True from launch until the canvas has taken, or refused, the document saved by the last session. */
     private var launchRestorePending = false
+    private var protectRefusedSnapshot = false
     private var exportTimeout: DispatchWorkItem?
     private let snapshotURL: URL
     private let selfTestPath: String?
@@ -231,23 +232,21 @@ final class StudioModel: NSObject, ObservableObject, WKNavigationDelegate {
             let saved = lastSnapshot
             applyState(event["state"] as? [String: Any], persist: false)
             if selfTestPath != nil {
-                testOriginalPresetID = selectedPresetID
-                testPresetID = presets.first { $0.id != selectedPresetID }?.id
-                guard testPresetID != nil else { finishTest(false, "Preset catalogue is empty"); return }
-                testStage = "text"
-                changeText("N")
-                changeText("Na")
-                changeText("Native WordWarp")
+                // A failed launch restore must not let Save overwrite the previous file.
+                testStage = "refused"
+                currentDocumentURL = snapshotURL.appendingPathExtension("wordwarp")
+                lastSnapshot?["fileURL"] = currentDocumentURL?.path
+                savedDocumentData = Data()
+                launchRestorePending = true
+                send(["type": "restore", "document": ["version": -1]])
             } else if let pending = pendingOpenURL {
                 pendingOpenURL = nil
-                launchRestorePending = false
+                detachLaunchFile()
                 readDocument(pending)
             } else if let document = saved?["document"] as? [String: Any] {
                 send(["type": "restore", "document": document, "presetId": saved?["presetId"] ?? NSNull()])
             } else {
-                savedDocumentData = canonicalDocument()
-                isDirty = false
-                launchRestorePending = false
+                detachLaunchFile()
             }
         case "state":
             applyState(event["state"] as? [String: Any], persist: true)
@@ -299,11 +298,26 @@ final class StudioModel: NSObject, ObservableObject, WKNavigationDelegate {
             }
             var message = event["message"] as? String ?? "The canvas could not complete that action."
             if launchRestorePending {
-                launchRestorePending = false
+                detachLaunchFile()
                 message += keepRefusedSnapshot()
             }
             pendingFields.removeAll()
             fieldOverrides.removeAll()
+            if selfTestPath != nil && testStage == "refused" {
+                guard !launchRestorePending, currentDocumentURL == nil, lastSnapshot?["fileURL"] == nil,
+                      savedDocumentData == canonicalDocument(), !isDirty else {
+                    finishTest(false, "The replacement document retained the refused file's save destination")
+                    return
+                }
+                testOriginalPresetID = selectedPresetID
+                testPresetID = presets.first { $0.id != selectedPresetID }?.id
+                guard testPresetID != nil else { finishTest(false, "Preset catalogue is empty"); return }
+                testStage = "text"
+                changeText("N")
+                changeText("Na")
+                changeText("Native WordWarp")
+                return
+            }
             reportError(message)
         default: break
         }
@@ -347,8 +361,19 @@ final class StudioModel: NSObject, ObservableObject, WKNavigationDelegate {
         refreshWindow()
     }
 
+    // The ready event describes the starter document. It must never be saved
+    // under the previous document’s name if recovery fails or is bypassed.
+    private func detachLaunchFile() {
+        launchRestorePending = false
+        currentDocumentURL = nil
+        lastSnapshot?.removeValue(forKey: "fileURL")
+        savedDocumentData = canonicalDocument()
+        isDirty = false
+        refreshWindow()
+    }
+
     private func saveSnapshot() {
-        guard let snapshot = lastSnapshot else { return }
+        guard !launchRestorePending, !protectRefusedSnapshot, let snapshot = lastSnapshot else { return }
         do {
             let data = try JSONSerialization.data(withJSONObject: snapshot)
             try FileManager.default.createDirectory(at: snapshotURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -446,7 +471,8 @@ final class StudioModel: NSObject, ObservableObject, WKNavigationDelegate {
         do {
             try FileManager.default.moveItem(at: snapshotURL, to: refused)
         } catch {
-            return "\nCould not move the recovery file. \(error.localizedDescription)"
+            protectRefusedSnapshot = true
+            return "\nCould not move the recovery file. Autosave is paused. Save new work manually. \(error.localizedDescription)"
         }
         let kept = "\nYour unsaved document was kept as \((refused.path as NSString).abbreviatingWithTildeInPath)."
         do {
@@ -653,7 +679,7 @@ final class StudioModel: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func saveDocument(saveAs: Bool = false, completion: @escaping (Bool) -> Void = { _ in }) {
-        guard isReady else { completion(false); return }
+        guard isReady, !launchRestorePending else { completion(false); return }
         if !saveAs, let destination = currentDocumentURL { requestDocument(to: destination, completion: completion); return }
         let owner = webView.window ?? NSApp.mainWindow
         let panel = NSSavePanel()

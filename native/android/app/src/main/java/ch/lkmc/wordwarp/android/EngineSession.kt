@@ -31,6 +31,18 @@ internal data class EditorLayer(val id: String, val name: String, val type: Stri
 internal data class EditorView(val tool: String = "select", val zoom: Double = 1.0, val playing: Boolean = false, val time: Double = 0.0, val duration: Double = 1.0)
 internal data class NativeExport(val bytes: ByteArray, val filename: String, val mimeType: String, val width: Int, val height: Int, val frameCount: Int, val fps: Double, val reduced: Boolean)
 
+// Only accessed on the serial storage executor. AtomicFile.openRead() has
+// already recovered the base file before the canvas can refuse a restore.
+internal class SnapshotProtection(private val source: File) {
+    var canSave = true
+        private set
+
+    fun keepRefused(target: File): Boolean {
+        canSave = try { !target.exists() && source.renameTo(target) } catch (_: SecurityException) { false }
+        return canSave
+    }
+}
+
 /** Native controls use versioned metadata and commands; only the canvas is web content. */
 internal class EngineSession(private val context: Context, private var resumed: JSONObject? = null) {
     var ready by mutableStateOf(false); private set
@@ -61,6 +73,7 @@ internal class EngineSession(private val context: Context, private var resumed: 
     var document: JSONObject? = null; private set
     private val handler = Handler(Looper.getMainLooper())
     private val snapshot = AtomicFile(File(context.filesDir, "document-v1.json"))
+    private val snapshotProtection = SnapshotProtection(snapshot.baseFile)
     private var webView: WebView? = null
     private var destroyedView: WebView? = null
     private var exportId: String? = null
@@ -304,8 +317,8 @@ internal class EngineSession(private val context: Context, private var resumed: 
                         val fromLastSession = startup
                         restoreId = null; restoreCallback = null; ready = true; startup = false
                         val failure = restoreFailure; restoreFailure = null
-                        failure?.invoke(reason)
                         if (fromLastSession) keepRefusedSnapshot(reason)
+                        failure?.invoke(reason)
                     }
                     if (id != null) documentCallbacks.remove(id)
                     pendingFields.clear(); pendingTexts.clear(); inspector = latestInspector; text = acknowledgedText
@@ -356,6 +369,7 @@ internal class EngineSession(private val context: Context, private var resumed: 
         if (saved.length > MAX_DOCUMENT) { notice = context.getString(R.string.autosave_failed); return }
         val sequence = ++saveSequence
         storage.execute {
+            if (!snapshotProtection.canSave) return@execute
             var stream: java.io.FileOutputStream? = null
             try { stream = snapshot.startWrite(); stream.write(saved.toByteArray(Charsets.UTF_8)); snapshot.finishWrite(stream) }
             catch (_: Exception) { snapshot.failWrite(stream); handler.post { if (!disposed && sequence == saveSequence) notice = context.getString(R.string.autosave_failed) } }
@@ -416,21 +430,17 @@ internal class EngineSession(private val context: Context, private var resumed: 
         draft.optJSONObject("fields")?.let { fields -> fields.keys().forEach { key -> setField(key, fields.get(key)) } }
         completeStartupOperation()
     }
-    // Queue the copy ahead of later saves. Keep the wrapper for recovery and
+    // Queue a same-directory rename ahead of later saves. Keep the wrapper and
     // extract its document only when the user chooses to save it elsewhere.
     private fun keepRefusedSnapshot(reason: String) {
         storage.execute {
             val target = File(context.filesDir, "document-v1-refused-" + UUID.randomUUID() + ".json")
-            val kept = try {
-                val bytes = snapshot.openRead().use { readBounded(it, MAX_DOCUMENT) }
-                target.writeBytes(bytes)
-                true
-            } catch (_: Exception) { false }
+            val kept = snapshotProtection.keepRefused(target)
             handler.post {
                 if (!disposed) {
                     if (kept) recoveries = listOf(target) + recoveries
                     notice = reason + if (kept) " Use the Document menu to save a recovery copy for the web editor."
-                        else " Could not keep the recovery file."
+                        else " Could not move the recovery file. Autosave is paused. Save new work manually."
                 }
             }
         }

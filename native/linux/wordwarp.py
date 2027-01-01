@@ -122,6 +122,7 @@ class Studio(Adw.ApplicationWindow):
         self.layer_structure = None
         self.category = "object"
         self.recovery_timer = 0
+        self.protect_refused_snapshot = False
         self.exporting = False
         self.allow_close = False
         self.test_stage, self.test_started, self.test_error = 0, time.monotonic(), None
@@ -832,7 +833,8 @@ class Studio(Adw.ApplicationWindow):
         try:
             os.replace(self.snapshot_path, refused)
         except OSError as error:
-            return message + "\nCould not move the recovery file. " + str(error)
+            self.protect_refused_snapshot = True
+            return message + "\nCould not move the recovery file. Autosave is paused. Save new work manually. " + str(error)
         message += "\n\nYour unsaved document was not opened. It was kept as " + str(refused) + "."
         project = refused.with_suffix(".wordwarp")
         try:
@@ -844,7 +846,7 @@ class Studio(Adw.ApplicationWindow):
 
     def persist(self):
         self.recovery_timer = 0
-        if (self.allow_close or not self.state.get("document") or self.pending_restores
+        if (self.allow_close or self.protect_refused_snapshot or not self.state.get("document") or self.pending_restores
                 or self.pending_recovery or (self.recovery and not self.ready)):
             return False
         try:
@@ -968,7 +970,8 @@ class Studio(Adw.ApplicationWindow):
 
     def discard_and_close(self):
         try:
-            self.snapshot_path.unlink(missing_ok=True)
+            if not self.protect_refused_snapshot:
+                self.snapshot_path.unlink(missing_ok=True)
         except OSError as error:
             self.show_error("Could not discard recovery data: " + str(error))
             return
