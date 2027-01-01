@@ -98,16 +98,13 @@ async function writeDocument(document: WordWarpDocument, options: WriteOptions):
     }
     // A different same-version copy may be another tab's only saved work.
     // Retire only a duplicate of the outgoing or incoming IndexedDB record.
+    // Without a lock, keep even a duplicate: checking and removing are separate calls.
     const redundant = options.locked && fallback !== null &&
       (fallback === JSON.stringify(document) || fallback === JSON.stringify(existing));
     await documents.put(structuredClone(document));
     await transaction.objectStore('settings').put(document.id, 'active-document');
     await transaction.done;
-    // Older tabs may write without taking the lock. Compare the full snapshot,
-    // since the id and schema version stay the same across edits.
-    if (redundant && localFallbackInfo()?.serialized === fallback) {
-      clearLocalFallback();
-    }
+    if (redundant) clearUnchangedFallback(fallback);
   } catch (error) {
     if (isQuotaExceeded(error)) throw new Error(QUOTA_MESSAGE, { cause: error });
     if (!isStorageUnavailable(error)) throw error;
@@ -187,10 +184,16 @@ export async function setActiveProject(id: string): Promise<void> {
 }
 
 export function deleteSavedProject(id: string): Promise<void> {
-  return withFallbackLock(() => deleteProjectCopies(id));
+  // Explicit deletion must still work in localStorage-only browsers without
+  // Web Locks. Never extend that intent to a replacement saved while waiting.
+  const fallback = localFallbackInfo();
+  return withFallbackLock(async () => {
+    await deleteIndexedProject(id);
+    if (fallback?.id === id) clearUnchangedFallback(fallback.serialized);
+  });
 }
 
-async function deleteProjectCopies(id: string): Promise<void> {
+async function deleteIndexedProject(id: string): Promise<void> {
   try {
     const db = await database();
     const transaction = db.transaction(['documents', 'settings'], 'readwrite');
@@ -199,10 +202,8 @@ async function deleteProjectCopies(id: string): Promise<void> {
     await documents.delete(id);
     if ((await settings.get('active-document')) === id) await settings.delete('active-document');
     await transaction.done;
-    clearLocalFallbackIfMatching(id);
   } catch (error) {
     if (!isStorageUnavailable(error)) throw error;
-    clearLocalFallbackIfMatching(id);
   }
 }
 
@@ -350,10 +351,6 @@ function listLocalFallbackProjects(): SavedProjectSummary[] {
   }
 }
 
-function clearLocalFallbackIfMatching(id: string): void {
-  if (localFallbackInfo()?.id === id) clearLocalFallback();
-}
-
 function localFallbackHoldsAnotherProject(id: string): boolean {
   const existing = localFallbackInfo()?.id ?? null;
   return existing !== null && existing !== id;
@@ -380,12 +377,12 @@ function localFallbackInfo(): { id: string; newer: boolean; serialized: string }
   }
 }
 
-function clearLocalFallback(): void {
-  if (typeof localStorage === 'undefined') return;
+function clearUnchangedFallback(snapshot: string): void {
+  // Older tabs may write without taking the lock. Edits keep the id and schema version.
   try {
-    localStorage.removeItem('wordwarp:document');
+    if (localStorage.getItem('wordwarp:document') === snapshot) localStorage.removeItem('wordwarp:document');
   } catch {
-    // IndexedDB has the current copy, so stale fallback cleanup is best-effort.
+    // The browser may have revoked storage access since the initial read.
   }
 }
 

@@ -137,22 +137,41 @@ describe('document persistence', () => {
   it('preserves an edit made to the fallback while IndexedDB commits', async () => {
     stubFallbackLock();
     const document = createDefaultDocument();
-    const original = JSON.stringify(document);
-    let saved: string | null = original;
     const edited = JSON.stringify({ ...document, name: 'Edited in the other tab' });
+    const getItem = vi.fn(() => edited).mockReturnValueOnce(JSON.stringify(document));
+    const removeItem = vi.fn();
+    vi.stubGlobal('localStorage', { getItem, removeItem });
+    try {
+      await saveDocument(document);
+      expect(getItem).toHaveBeenCalledTimes(2);
+      expect(removeItem).not.toHaveBeenCalled();
+      // A later autosave must not discard the other tab's copy either.
+      await saveDocument({ ...document, name: 'Next edit' }, document.meta.modified);
+      expect(removeItem).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('preserves a replacement backup while a confirmed deletion waits for the lock', async () => {
+    const document = createDefaultDocument();
+    await saveDocument(document);
+    let saved: string | null = JSON.stringify(document);
+    const edited = JSON.stringify({ ...document, name: 'Other tab' });
+    stubFallbackLock().mockImplementationOnce((_name, run) => {
+      saved = edited;
+      return run();
+    });
     vi.stubGlobal('localStorage', {
-      getItem: () => {
-        if (saved === original) queueMicrotask(() => { saved = edited; });
-        return saved;
-      },
+      getItem: () => saved,
       removeItem: () => { saved = null; },
     });
     try {
-      await saveDocument(document);
+      await deleteSavedProject(document.id);
       expect(saved).toBe(edited);
-      // A later autosave must not discard the other tab's copy either.
-      await saveDocument({ ...document, name: 'Next edit' }, document.meta.modified);
-      expect(saved).toBe(edited);
+      vi.stubGlobal('navigator', {});
+      await deleteSavedProject(document.id);
+      expect(saved).toBeNull();
     } finally {
       vi.unstubAllGlobals();
     }
