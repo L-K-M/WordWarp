@@ -140,10 +140,14 @@ export function isIdentityWarp(warp: WarpSpec): boolean {
 
 export function getWarpedBounds(bounds: Bounds, warp: WarpSpec): Bounds {
   if (warp.kind === 'none') return bounds;
+  // Bilinear patches reach their extrema at cell corners. Include every mesh vertex.
+  const mesh = warp.kind === 'mesh' ? warp.mesh : undefined;
+  const columns = mesh?.cols ?? 24;
+  const rows = mesh?.rows ?? 12;
   const points: Point[] = [];
-  for (let row = 0; row <= 12; row += 1) {
-    for (let column = 0; column <= 24; column += 1) {
-      points.push(toLocal(mapWarpPoint(column / 24, row / 12, warp, bounds.width, bounds.height), bounds));
+  for (let row = 0; row <= rows; row += 1) {
+    for (let column = 0; column <= columns; column += 1) {
+      points.push(toLocal(mapWarpPoint(column / columns, row / rows, warp, bounds.width, bounds.height), bounds));
     }
   }
   return boundsFromPoints(points.filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y)));
@@ -167,6 +171,25 @@ export function getWarpedInkBounds(bounds: Bounds, inkBounds: Bounds, warp: Warp
     inkBounds.height === bounds.height
   ) {
     return base;
+  }
+  // Overhang extrapolates the boundary patches. Their extrema can also occur
+  // where an interior row or column meets the outer edge of the ink.
+  if (warp.kind === 'mesh' && warp.mesh) {
+    const { cols, rows } = warp.mesh;
+    const left = (inkBounds.x - bounds.x) / bounds.width;
+    const right = left + inkBounds.width / bounds.width;
+    const top = (inkBounds.y - bounds.y) / bounds.height;
+    const bottom = top + inkBounds.height / bounds.height;
+    const edges: Point[] = [];
+    for (const u of [left, right]) {
+      for (let row = 0; row <= rows; row += 1) edges.push([u, row / rows]);
+      edges.push([u, top], [u, bottom]);
+    }
+    for (const v of [top, bottom]) {
+      for (let col = 0; col <= cols; col += 1) edges.push([col / cols, v]);
+    }
+    return unionBounds(base, boundsFromPoints(edges.map(([u, v]) =>
+      toLocal(mapWarpPoint(u, v, warp, bounds.width, bounds.height), bounds))));
   }
   const points: Point[] = [];
   for (let row = 0; row <= 12; row += 1) {
