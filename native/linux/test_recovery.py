@@ -73,6 +73,32 @@ class Host:
             raise AssertionError(self.show_error.call_args)
 
 
+class CaptureTests(unittest.TestCase):
+    @patch("wordwarp.Gtk")
+    def test_empty_snapshot_waits_at_motion_stage_before_saving(self, gtk):
+        host = Mock(test_error=None, ready=True, rendered=1, test_stage=10)
+        host.capture_test_view = lambda name: Studio.capture_test_view(host, name)
+        host.view = {"duration": .5}
+        host.state = {"revision": 1, "document": {"elements": [{"animations": [{"id": "a"}]}]}}
+        host.cards = {"a": (None, None, Mock(get_visible=Mock(return_value=False)))}
+        node = object()
+        gtk.Snapshot.new.return_value.to_node.side_effect = [None, node]
+        render = host.get_renderer.return_value.render_texture
+
+        with tempfile.TemporaryDirectory() as directory, patch("wordwarp.time.monotonic", return_value=1):
+            host.test_started = 0
+            host.test_path = Path(directory) / "studio.png"
+            self.assertTrue(Studio.self_test(host))
+            self.assertEqual(host.test_stage, 10)
+            render.assert_not_called()
+            host.save_to.assert_not_called()
+
+            self.assertTrue(Studio.self_test(host))
+            self.assertEqual(host.test_stage, 11)
+            render.assert_called_once_with(node, None)
+            host.save_to.assert_called_once_with(Path(str(host.test_path) + ".wordwarp"))
+
+
 class RecoveryTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
