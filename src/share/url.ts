@@ -6,7 +6,11 @@ import type { WordWarpDocument } from '../model/types';
 
 const PREFIX = 'ww=1.';
 const MAX_URL_LENGTH = 8000;
-const MAX_DOCUMENT_BYTES = 1_000_000;
+/** The most a serialized document may take, here and in the native editors' file import. */
+export const MAX_DOCUMENT_BYTES = 1_000_000;
+const DAMAGED_LINK = 'This share link is incomplete or damaged.';
+const NEWER_LINK = 'This share link was made by a newer version of WordWarp.';
+const NOT_A_PROJECT = 'This share link does not contain a valid WordWarp project.';
 
 export function encodeShareFragment(document: WordWarpDocument): string {
   if (Object.keys(document.assets).length > 0) throw new Error('Documents with embedded assets must be shared as files');
@@ -20,12 +24,44 @@ export function encodeShareFragment(document: WordWarpDocument): string {
 
 export function decodeShareFragment(fragment: string): WordWarpDocument | null {
   const value = fragment.startsWith('#') ? fragment.slice(1) : fragment;
-  if (!value.startsWith(PREFIX)) return null;
+  if (!value.startsWith(PREFIX)) {
+    if (value.startsWith('ww=')) {
+      throw new Error(/^ww=\d+\./.test(value) ? NEWER_LINK : DAMAGED_LINK);
+    }
+    return null;
+  }
   if (value.length > MAX_URL_LENGTH) throw new Error('Shared document URL exceeds the import limit');
-  const compressed = base64UrlDecode(value.slice(PREFIX.length));
-  const decompressed = inflateSync(compressed, { out: new Uint8Array(MAX_DOCUMENT_BYTES + 1) });
+  const payload = value.slice(PREFIX.length);
+  if (payload.length === 0) throw new Error(DAMAGED_LINK);
+  let compressed: Uint8Array;
+  try {
+    compressed = base64UrlDecode(payload);
+  } catch (error) {
+    throw new Error(DAMAGED_LINK, { cause: error });
+  }
+  if (compressed.byteLength === 0) throw new Error(DAMAGED_LINK);
+  let decompressed: Uint8Array;
+  try {
+    decompressed = inflateSync(compressed, { out: new Uint8Array(MAX_DOCUMENT_BYTES + 1) });
+  } catch (error) {
+    throw new Error(DAMAGED_LINK, { cause: error });
+  }
   if (decompressed.byteLength > MAX_DOCUMENT_BYTES) throw new Error('Shared document exceeds the import limit');
-  const imported = loadDocument(JSON.parse(strFromU8(decompressed)) as unknown);
+  let valueDocument: unknown;
+  try {
+    valueDocument = JSON.parse(strFromU8(decompressed));
+  } catch (error) {
+    throw new Error(NOT_A_PROJECT, { cause: error });
+  }
+  let imported: WordWarpDocument;
+  try {
+    imported = loadDocument(valueDocument);
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('newer than supported')) {
+      throw new Error(NEWER_LINK, { cause: error });
+    }
+    throw new Error(NOT_A_PROJECT, { cause: error });
+  }
   const now = new Date().toISOString();
   return { ...imported, id: createId(), meta: { ...imported.meta, created: now, modified: now } };
 }

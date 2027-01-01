@@ -1,15 +1,17 @@
-import { elementMatrix, transformBounds, type Matrix } from '../../geometry/matrix';
+import { elementMatrix, invertMatrix, transformBounds, type Matrix } from '../../geometry/matrix';
 import { layoutText, type LaidOutText, type TextContext } from '../../text/layout';
 import type {
   BlendMode, Effect, Element, FillEffect, PathData, ShapeElement, TextElement, WordWarpDocument,
 } from '../../model/types';
-import { expandBounds, intersectBounds, roundOutBounds, type Bounds } from '../../geometry/bounds';
+import { expandBounds, intersectBounds, roundOutBounds, unionBounds, type Bounds } from '../../geometry/bounds';
 import type { RenderResult, RenderViewport } from '../contracts';
 import { PIXELATE_DEFAULT_SIZE, renderEffectStack, textureOverlayReach } from '../effects/cpu-effects';
+import { alphaChannel } from '../effects/fields';
 import { shapeOutline } from '../../geometry/stamps';
-import { createCanvasSurface, get2dContext, type CanvasSurface } from '../surface';
+import { CANVAS_AREA_LIMIT, CANVAS_SIDE_LIMIT, createCanvasSurface, get2dContext, type CanvasSurface } from '../surface';
 import { createPaintStyle } from './paint';
-import { drawWarpedSurface, getWarpedBounds } from './warp';
+import { rasterWindow } from './raster-window';
+import { drawWarpedSurface, getWarpedInkBounds, isIdentityWarp } from './warp';
 
 export interface Render2dOptions {
   scale?: number;
@@ -72,7 +74,7 @@ export function renderDocument2d(
 
 export function measureTextElement(context: TextContext, element: TextElement): Bounds {
   const layout = layoutText(context, element);
-  const warpedBounds = getWarpedBounds(layout.bounds, element.warp);
+  const warpedBounds = getWarpedInkBounds(layout.bounds, layout.inkBounds, element.warp);
   return transformBounds(warpedBounds, elementMatrix(element.transform, layout.bounds));
 }
 
@@ -87,12 +89,13 @@ function drawTextElement(
 ): void {
   const layout = layoutText(context, element);
   const matrix = elementMatrix(element.transform, layout.bounds);
-  const warpedBounds = getWarpedBounds(layout.bounds, element.warp);
+  const warpedBounds = getWarpedInkBounds(layout.bounds, layout.inkBounds, element.warp);
   const transformedBounds = transformBounds(warpedBounds, matrix);
   const reach = effectStackReach(transformedBounds, element.effects, effectViewport);
+  const readReach = effectStackReadReach(transformedBounds, element.effects, effectViewport);
   const fullRenderBounds = roundOutBounds(expandBounds(transformedBounds, reach));
-  const renderBounds = intersectBounds(fullRenderBounds, viewport);
-  result.elementFrames.set(element.id, { local: warpedBounds, matrix });
+  const renderBounds = effectFaceBounds(transformedBounds, fullRenderBounds, viewport, readReach);
+  result.elementFrames.set(element.id, { local: warpedBounds, matrix, warpSpace: layout.bounds });
   if (!renderBounds) return;
   // The glyph source must be rasterised at the export scale. Rendering it at logical size and
   // letting the scaled destination context enlarge it turns every high-resolution export into an
@@ -102,36 +105,59 @@ function drawTextElement(
   // handle is enlarged by the matrix below, and rasterising it at logical size would hand that
   // matrix a bitmap with too few pixels in it. `sourceRasterScale` floors the result at 1, so an
   // element scaled *down* still rasterises at logical size rather than losing detail early.
-  const sourceScale = sourceRasterScale(layout.bounds, scale * matrixMagnification(matrix));
-  const sourceWidth = Math.max(1, Math.ceil(layout.bounds.width * sourceScale));
-  const sourceHeight = Math.max(1, Math.ceil(layout.bounds.height * sourceScale));
-  const source = createCanvasSurface(sourceWidth, sourceHeight);
+  //
+  // The surface covers `inkBounds` (the legacy box unioned with measured glyph overhang) while
+  // keeping the legacy box's exact pixel grid. Old documents whose ink already fits in their
+  // box get the same bitmap and the same pixels; a glyph cut before simply gains the extra ink
+  // on integer-offset pixels beside it.
+  const sourceScale = sourceRasterScale(layout.inkBounds, scale * matrixMagnification(matrix));
+  const legacySourceWidth = Math.max(1, Math.ceil(layout.bounds.width * sourceScale));
+  const legacySourceHeight = Math.max(1, Math.ceil(layout.bounds.height * sourceScale));
+  const pixelScaleX = legacySourceWidth / layout.bounds.width;
+  const pixelScaleY = legacySourceHeight / layout.bounds.height;
+  const leftNeed = Math.max(0, layout.bounds.x - layout.inkBounds.x);
+  const rightNeed = Math.max(0, layout.inkBounds.x + layout.inkBounds.width - (layout.bounds.x + layout.bounds.width));
+  const topNeed = Math.max(0, layout.bounds.y - layout.inkBounds.y);
+  const bottomNeed = Math.max(0, layout.inkBounds.y + layout.inkBounds.height - (layout.bounds.y + layout.bounds.height));
+  const offsetX = Math.ceil(leftNeed * pixelScaleX);
+  const offsetY = Math.ceil(topNeed * pixelScaleY);
+  const extraRight = Math.ceil(rightNeed * pixelScaleX);
+  const extraBottom = Math.ceil(bottomNeed * pixelScaleY);
+  const sourceWidth = legacySourceWidth + offsetX + extraRight;
+  const sourceHeight = legacySourceHeight + offsetY + extraBottom;
+  const hasExtension = offsetX !== 0 || offsetY !== 0 || extraRight !== 0 || extraBottom !== 0;
+  const sourceBounds: Bounds = hasExtension
+    ? {
+      x: layout.bounds.x - offsetX / pixelScaleX,
+      y: layout.bounds.y - offsetY / pixelScaleY,
+      width: sourceWidth / pixelScaleX,
+      height: sourceHeight / pixelScaleY,
+    }
+    : layout.bounds;
+  const window = isIdentityWarp(element.warp)
+    ? oversizedSourceWindow(sourceBounds, pixelScaleX, pixelScaleY, matrix, renderBounds)
+    : null;
+  if (!window && (sourceWidth > CANVAS_SIDE_LIMIT || sourceHeight > CANVAS_SIDE_LIMIT
+    || sourceWidth * sourceHeight > CANVAS_AREA_LIMIT)) {
+    throw new Error('This text exceeds the canvas limit. Shorten the text or remove its warp.');
+  }
+  const source = createCanvasSurface(window?.pixelWidth ?? sourceWidth, window?.pixelHeight ?? sourceHeight);
   const sourceContext = get2dContext(source);
   sourceContext.setTransform(
-    sourceWidth / layout.bounds.width,
-    0,
-    0,
-    sourceHeight / layout.bounds.height,
-    (-layout.bounds.x * sourceWidth) / layout.bounds.width,
-    (-layout.bounds.y * sourceHeight) / layout.bounds.height,
+    pixelScaleX, 0, 0, pixelScaleY,
+    offsetX - layout.bounds.x * pixelScaleX - (window?.offsetX ?? 0),
+    offsetY - layout.bounds.y * pixelScaleY - (window?.offsetY ?? 0),
   );
   configureLayoutContext(sourceContext, layout);
-  const fills = element.effects.filter(
-    (effect): effect is FillEffect => effect.enabled && effect.kind === 'fill',
-  );
-
-  if (fills.length === 0) {
-    sourceContext.globalAlpha = 1;
-    sourceContext.globalCompositeOperation = 'source-over';
-    sourceContext.fillStyle = '#ffffff';
-    drawLines(sourceContext, layout);
-  } else {
-    for (const fill of fills) {
-      sourceContext.globalAlpha = fill.opacity;
-      sourceContext.globalCompositeOperation = mapBlendMode(fill.blendMode);
-      sourceContext.fillStyle = createPaintStyle(sourceContext, fill.paint, layout.bounds);
-      drawLines(sourceContext, layout);
-    }
+  const sources = [sourceContext];
+  let legacySource = source;
+  if (hasExtension && !window) {
+    // Preserve the original pixel grid inside the box for both coverage and paint.
+    legacySource = createCanvasSurface(legacySourceWidth, legacySourceHeight);
+    const legacyContext = get2dContext(legacySource);
+    legacyContext.setTransform(pixelScaleX, 0, 0, pixelScaleY, -layout.bounds.x * pixelScaleX, -layout.bounds.y * pixelScaleY);
+    configureLayoutContext(legacyContext, layout);
+    sources.push(legacyContext);
   }
 
   const faceWidth = Math.max(1, Math.ceil(renderBounds.width * scale));
@@ -140,8 +166,18 @@ function drawTextElement(
   const faceContext = get2dContext(face);
   faceContext.setTransform(scale, 0, 0, scale, -renderBounds.x * scale, -renderBounds.y * scale);
   applyCanvasMatrix(faceContext, matrix);
-  drawWarpedSurface(faceContext, source, layout.bounds, element.warp);
-  compositeFace(context, element, face, {
+  const coverage = paintFace(
+    sources, faceContext, layout.bounds, element.effects,
+    (surface) => drawLines(surface, layout),
+    () => {
+      if (window) {
+        faceContext.drawImage(source, window.bounds.x, window.bounds.y, window.bounds.width, window.bounds.height);
+      } else {
+        drawWarpedSurface(faceContext, source, layout.bounds, element.warp, sourceBounds, legacySource);
+      }
+    },
+  );
+  compositeFace(context, element, face, coverage, {
     scale, viewport, effectViewport, globalLight, renderBounds, fullRenderBounds,
   });
   if (element.warp.keepUpright && element.warp.kind !== 'none') {
@@ -165,29 +201,157 @@ interface CompositeOptions {
   fullRenderBounds: Bounds;
 }
 
+/** The slice of an oversized text source that is drawn: where it lies, and its pixels. */
+interface SourceWindow {
+  bounds: Bounds;
+  pixelWidth: number;
+  pixelHeight: number;
+  offsetX: number;
+  offsetY: number;
+}
+
 /**
- * Run the effect stack over a painted face and composite the result into the document.
+ * The part of an unwarped text that has to be rasterised for the visible output, or `null` when the
+ * whole source fits a canvas.
  *
- * Everything from here on is indifferent to what drew the face, because the effect stack works
- * from the face's alpha channel and nothing else. That is why a stamp needs no effect code of its
- * own: give this function a filled outline instead of a warped word and every fill, stroke, bevel,
- * glow, shadow, texture and post pass in the library applies to it unchanged -- and so does every
- * preset built out of them.
+ * Within the conservative canvas limits the complete source is drawn exactly as it always was, so
+ * ordinary documents keep their pixels. Above them a full source fails or costs tens of millions of
+ * pixels although only a small slice reaches the output.
+ *
+ * `renderBounds` is what the face covers, including the margin the effects read, so nothing outside
+ * it can contribute. The box around the rotated or skewed rectangle keeps extra text and never drops
+ * any. The slice lies on the pixel grid of the full source. A matrix without an inverse draws nothing
+ * but a line and keeps the full source.
  */
+function oversizedSourceWindow(
+  sourceBounds: Bounds,
+  scaleX: number,
+  scaleY: number,
+  matrix: Matrix,
+  renderBounds: Bounds,
+): SourceWindow | null {
+  const inverse = invertMatrix(matrix);
+  if (!inverse) return null;
+  const visible = transformBounds(expandBounds(renderBounds, 2), inverse);
+  const pixels = rasterWindow({
+    width: sourceBounds.width,
+    height: sourceBounds.height,
+    scaleX,
+    scaleY,
+    visible: {
+      x: visible.x - sourceBounds.x,
+      y: visible.y - sourceBounds.y,
+      width: visible.width,
+      height: visible.height,
+    },
+    limits: { side: CANVAS_SIDE_LIMIT, area: CANVAS_AREA_LIMIT },
+  });
+  if (!pixels.clipped) return null;
+  return {
+    bounds: {
+      x: sourceBounds.x + pixels.offsetX / scaleX,
+      y: sourceBounds.y + pixels.offsetY / scaleY,
+      width: pixels.width / scaleX,
+      height: pixels.height / scaleY,
+    },
+    pixelWidth: pixels.width,
+    pixelHeight: pixels.height,
+    offsetX: pixels.offsetX,
+    offsetY: pixels.offsetY,
+  };
+}
+
+/**
+ * The surface an element's effects are evaluated on.
+ *
+ * Clipping the face to the viewport before effects run turns the canvas border into an artificial
+ * glyph edge: the distance field sees opaque pixels stopping at the border and paints a stroke or
+ * bevel along the cut. Keep a margin of source coverage around the visible part of the element,
+ * bounded by the element's own bounds so a huge element or a to-edge shadow does not allocate a
+ * full-canvas margin. The destination canvas still clips the composite to the viewport.
+ */
+function effectFaceBounds(
+  elementBounds: Bounds,
+  fullRenderBounds: Bounds,
+  viewport: RenderViewport,
+  reach: number,
+): Bounds | null {
+  const visible = intersectBounds(fullRenderBounds, viewport);
+  if (!visible) return null;
+  const source = intersectBounds(elementBounds, expandBounds(visible, reach));
+  if (!source) return visible;
+  // Keep two pixels of empty coverage beyond the read margin so a distance field sees the
+  // glyph's actual edge rather than the face boundary wherever the viewport cuts through it.
+  const padded = expandBounds(source, 2);
+  return roundOutBounds(unionBounds(visible, padded) ?? visible);
+}
+
+/** Clear the full bitmap without disturbing its layout or warp transform. */
+function clearSurface(context: TextContext): void {
+  context.save();
+  context.resetTransform();
+  context.clearRect(0, 0, context.canvas.width, context.canvas.height);
+  context.restore();
+}
+
+/**
+ * Paint the visible fills and return the shape coverage needed by the effect stack.
+ * Text goes through its warp for both passes. Stamps draw directly into the face.
+ * Reuse the same surfaces so a translucent fill needs only the extra alpha plane.
+ */
+function paintFace(
+  sources: TextContext[],
+  face: TextContext,
+  bounds: Bounds,
+  effects: Effect[],
+  draw: (source: TextContext) => void,
+  warp?: () => void,
+): Uint8Array | undefined {
+  const fills = effects.filter(
+    (effect): effect is FillEffect => effect.kind === 'fill' && effectContributesPixels(effect),
+  );
+  const needsCoverage = effects.some((effect) => effect.kind !== 'fill' && effectContributesPixels(effect));
+  const fill = fills[0];
+  // One opaque paint already has exactly the antialiased geometry of a single draw.
+  const usePaintedAlpha = fills.length === 1 && fill?.opacity === 1 && (
+    (fill.paint.kind === 'solid' && fill.paint.color[3] === 1) ||
+    (fill.paint.kind === 'gradient' && fill.paint.gradient.stops.every((stop) => stop.color[3] === 1))
+  );
+  const readCoverage = () => alphaChannel(face.getImageData(0, 0, face.canvas.width, face.canvas.height).data);
+  let coverage: Uint8Array | undefined;
+  if (needsCoverage && !usePaintedAlpha) {
+    for (const source of sources) {
+      source.fillStyle = '#fff';
+      draw(source);
+    }
+    warp?.();
+    coverage = readCoverage();
+    for (const source of sources) clearSurface(source);
+    if (warp) clearSurface(face);
+  }
+
+  for (const paint of fills) {
+    for (const source of sources) {
+      source.globalAlpha = paint.opacity;
+      source.globalCompositeOperation = mapBlendMode(paint.blendMode);
+      source.fillStyle = createPaintStyle(source, paint.paint, bounds);
+      draw(source);
+    }
+  }
+  if (fills.length) warp?.();
+  return needsCoverage && usePaintedAlpha ? readCoverage() : coverage;
+}
+
 function compositeFace(
   context: TextContext,
   element: Element,
   face: CanvasSurface,
+  coverage: Uint8Array | undefined,
   options: CompositeOptions,
 ): void {
   const { scale, viewport, effectViewport, globalLight, renderBounds, fullRenderBounds } = options;
-  // A fill is already on the face, so a stack of nothing but fills has no work left to do. Running
-  // the stack anyway would copy the surface for no reason on the commonest case there is.
-  const hasEffects = element.effects.some(
-    (effect) => effectContributesPixels(effect) && effect.kind !== 'fill',
-  );
-  const rendered = hasEffects
-    ? renderEffectStack(face, element.effects, {
+  const rendered = coverage
+    ? renderEffectStack(face, coverage, element.effects, {
       scale,
       globalLight,
       originX: Math.round((renderBounds.x - fullRenderBounds.x) * scale),
@@ -254,8 +418,9 @@ function drawShapeElement(
   const matrix = elementMatrix(element.transform, localBounds);
   const transformedBounds = transformBounds(localBounds, matrix);
   const reach = effectStackReach(transformedBounds, element.effects, effectViewport);
+  const readReach = effectStackReadReach(transformedBounds, element.effects, effectViewport);
   const fullRenderBounds = roundOutBounds(expandBounds(transformedBounds, reach));
-  const renderBounds = intersectBounds(fullRenderBounds, viewport);
+  const renderBounds = effectFaceBounds(transformedBounds, fullRenderBounds, viewport, readReach);
   result.elementFrames.set(element.id, { local: localBounds, matrix });
   if (!renderBounds) return;
 
@@ -267,31 +432,11 @@ function drawShapeElement(
   faceContext.setTransform(scale, 0, 0, scale, -renderBounds.x * scale, -renderBounds.y * scale);
   applyCanvasMatrix(faceContext, matrix);
   const outline = shapeOutline(element);
-  const fills = element.effects.filter(
-    (effect): effect is FillEffect => effect.enabled && effect.kind === 'fill',
-  );
-
-  // An unfilled face still has to be opaque white, not empty: the effect stack reads coverage from
-  // alpha, so a stamp carrying only a stroke or a bevel needs a silhouette for them to work from.
-  if (fills.length === 0) {
-    faceContext.globalAlpha = 1;
-    faceContext.globalCompositeOperation = 'source-over';
-    faceContext.fillStyle = '#ffffff';
+  const coverage = paintFace([faceContext], faceContext, localBounds, element.effects, () => {
     tracePath(faceContext, outline);
     faceContext.fill();
-  } else {
-    for (const fill of fills) {
-      faceContext.globalAlpha = fill.opacity;
-      faceContext.globalCompositeOperation = mapBlendMode(fill.blendMode);
-      // Paints are built in the element's own box, so a gradient is laid out across the stamp and
-      // then carried by the matrix -- rotating the stamp rotates its gradient with it.
-      faceContext.fillStyle = createPaintStyle(faceContext, fill.paint, localBounds);
-      tracePath(faceContext, outline);
-      faceContext.fill();
-    }
-  }
-
-  compositeFace(context, element, face, {
+  });
+  compositeFace(context, element, face, coverage, {
     scale, viewport, effectViewport, globalLight, renderBounds, fullRenderBounds,
   });
 }
@@ -317,10 +462,37 @@ export function effectContributesPixels(effect: Effect): boolean {
   return effect.enabled && effect.opacity > 0;
 }
 
+/**
+ * How far an effect can paint past the glyph, in logical pixels. This is the reach that bounds
+ * output (export cropping, tiled halo, element frames).
+ */
 export function effectStackReach(
   faceBounds: Bounds,
   effects: Effect[],
   viewport: Pick<RenderViewport, 'width' | 'height'>,
+): number {
+  return stackReach(faceBounds, effects, viewport, effectReach);
+}
+
+/**
+ * How far an effect needs source coverage beyond the visible area, in logical pixels. Usually the
+ * same as the painted reach, except for a bevel: an inner or pillow bevel paints no pixels outside
+ * the glyph, but its distance field still needs the glyph's continuation by `size` to avoid
+ * finding a false edge at the face boundary.
+ */
+export function effectStackReadReach(
+  faceBounds: Bounds,
+  effects: Effect[],
+  viewport: Pick<RenderViewport, 'width' | 'height'>,
+): number {
+  return stackReach(faceBounds, effects, viewport, effectReadReach);
+}
+
+function stackReach(
+  faceBounds: Bounds,
+  effects: Effect[],
+  viewport: Pick<RenderViewport, 'width' | 'height'>,
+  reachOf: (effect: Effect) => number,
 ): number {
   let reach = 2;
   let postReach = 0;
@@ -328,10 +500,10 @@ export function effectStackReach(
     if (!effectContributesPixels(effect)) continue;
     if (effect.kind === 'reflection') continue;
     if (effect.kind === 'post') {
-      postReach += effectReach(effect);
+      postReach += reachOf(effect);
       continue;
     }
-    reach = Math.max(reach, effectReach(effect));
+    reach = Math.max(reach, reachOf(effect));
     if (effect.kind === 'longShadow' && effect.length === 'toEdge') {
       reach = Math.max(reach, Math.hypot(viewport.width, viewport.height));
     }
@@ -440,6 +612,17 @@ function mapBlendMode(mode: BlendMode): GlobalCompositeOperation {
     'linear-dodge': 'lighter',
   };
   return mapping[mode] ?? 'source-over';
+}
+
+/**
+ * How far an effect reads around the glyph, in logical pixels. Only a bevel differs from its
+ * painted reach: every bevel style samples the distance field up to its `size`, including inner
+ * and pillow styles that paint no pixels outside the glyph.
+ */
+export function effectReadReach(effect: Effect): number {
+  if (!effectContributesPixels(effect)) return 0;
+  if (effect.kind === 'bevel') return effect.size;
+  return effectReach(effect);
 }
 
 /**

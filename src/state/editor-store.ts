@@ -1,6 +1,9 @@
 import { create } from 'zustand';
 
+import { clampZoom, type ViewportPan } from '../geometry/viewport';
 import { documentStore } from './document-store';
+import { SelectionTracker } from './selection';
+import type { WordWarpDocument } from '../model/types';
 
 type ViewportMode = 'mobile' | 'tablet' | 'desktop';
 
@@ -20,11 +23,24 @@ export const RACK_DEFAULT_WIDTH = 636;
 const RACK_MAX_WIDTH = 1400;
 
 /**
- * The canvas column's minimum plus the inspector's fixed width. The rack may take whatever the
- * window has beyond these two; `.workspace` re-applies the same limit in CSS so a window that
- * shrinks after the fact cannot leave the grid overflowing.
+ * The canvas column's working width plus the inspector's fixed width. The rack may take whatever
+ * the window has beyond these two; `.workspace` re-applies the same limit in CSS so a window that
+ * shrinks after the fact cannot leave the grid overflowing. The canvas needs at least 568px: a
+ * 636px rack beside the 352px inspector left it 452px wide on a 1440px screen and the artboard
+ * shrank to 340px.
  */
-const RESERVED_WORKSPACE_WIDTH = 712;
+const RESERVED_WORKSPACE_WIDTH = 920;
+
+/** Padding and divider around the preset grid, matching `styles.css`. Scrollbars are left out
+ * because overlay scrollbars take no width and this is only a starting card size. */
+const PRESET_GRID_CHROME = 2 * 16 + 3;
+const PRESET_GAP = 14;
+
+/** The rack width that will actually be drawn in this window: overlay below 1051px, column above. */
+function drawnRackWidth(viewportWidth: number): number {
+  if (viewportWidth <= 1050) return Math.min(RACK_DEFAULT_WIDTH, viewportWidth * 0.86);
+  return Math.min(RACK_DEFAULT_WIDTH, maxRackWidth(viewportWidth));
+}
 
 /**
  * Preview card widths, in CSS pixels, that the rack's size stepper walks through.
@@ -38,16 +54,6 @@ const RESERVED_WORKSPACE_WIDTH = 712;
 export const PRESET_SIZES = [106, 136, 186, 286, 400] as const;
 export const PRESET_SIZE_LABELS = ['XS', 'S', 'M', 'L', 'XL'] as const;
 export const DEFAULT_PRESET_SIZE_STEP = 2;
-
-/**
- * Two default-sized cards need 386px of grid, so a rack narrower than 436px once its padding,
- * divider and scrollbar are paid for can only show one -- stretched the full width of the panel,
- * which reads as a bug rather than a preview. That is a window of 1148px, below which the rack
- * opens one step down. A starting point only: a size the user picks is kept whatever the window
- * does afterwards.
- */
-const NARROW_DESKTOP_WIDTH = 1148;
-const NARROW_PRESET_SIZE_STEP = 1;
 
 const RACK_WIDTH_KEY = 'wordwarp:rack-width';
 const PRESET_SIZE_KEY = 'wordwarp:preset-size';
@@ -80,21 +86,35 @@ export function clampPresetSizeStep(step: number): number {
   return Math.min(Math.max(Math.round(step), 0), PRESET_SIZES.length - 1);
 }
 
+/**
+ * The card size a fresh rack opens at: the default step when it still shows two columns in the
+ * rack this window will draw, otherwise the largest smaller step that does. It never opens above
+ * the default step even on very wide screens; falls back to the smallest step when even two of
+ * those do not fit.
+ */
 export function defaultPresetSizeStep(viewportWidth: number): number {
-  return viewportWidth < NARROW_DESKTOP_WIDTH ? NARROW_PRESET_SIZE_STEP : DEFAULT_PRESET_SIZE_STEP;
+  const rack = drawnRackWidth(viewportWidth);
+  for (let step = DEFAULT_PRESET_SIZE_STEP; step >= 0; step -= 1) {
+    if (2 * PRESET_SIZES[step]! + PRESET_GAP + PRESET_GRID_CHROME <= rack) return step;
+  }
+  return 0;
 }
 
 interface EditorState {
   selectedElementId: string | null;
+  starterTextId: string | null;
   zoom: number;
-  pan: { x: number; y: number };
+  pan: ViewportPan;
   leftPanelOpen: boolean;
   rightPanelOpen: boolean;
   viewportMode: ViewportMode;
   rackWidth: number;
   presetSizeStep: number;
   selectElement: (id: string | null) => void;
+  startWithDefaultDocument: (document: WordWarpDocument) => void;
+  clearStarterText: () => void;
   setZoom: (zoom: number) => void;
+  setZoomPan: (zoom: number, pan: ViewportPan) => void;
   setPan: (x: number, y: number) => void;
   toggleLeftPanel: () => void;
   toggleRightPanel: () => void;
@@ -104,8 +124,15 @@ interface EditorState {
   stepPresetSize: (direction: -1 | 1) => void;
 }
 
+// Kept beside the state so that it can follow the document when the document changes on its own.
+const selection = new SelectionTracker(documentStore.getState().document.elements[0]?.id ?? null);
+
 export const useEditorStore = create<EditorState>((set) => ({
-  selectedElementId: documentStore.getState().document.elements[0]?.id ?? null,
+  selectedElementId: selection.id,
+  // Only a document the app itself puts in as a fresh starter gets this marker. Restored, shared,
+  // opened and duplicated documents replace the document without touching it, even when their text
+  // is still the starter copy.
+  starterTextId: documentStore.getState().document.elements[0]?.id ?? null,
   zoom: 1,
   pan: { x: 0, y: 0 },
   leftPanelOpen: initialViewportMode === 'desktop',
@@ -115,11 +142,34 @@ export const useEditorStore = create<EditorState>((set) => ({
   presetSizeStep: clampPresetSizeStep(
     readStoredNumber(PRESET_SIZE_KEY) ?? defaultPresetSizeStep(viewportWidth()),
   ),
-  selectElement: (selectedElementId) => set({ selectedElementId }),
-  setZoom: (zoom) => set({ zoom: Math.min(4, Math.max(0.1, zoom)) }),
-  setPan: (x, y) => set({ pan: { x, y } }),
-  toggleLeftPanel: () => set((state) => ({ leftPanelOpen: !state.leftPanelOpen })),
-  toggleRightPanel: () => set((state) => ({ rightPanelOpen: !state.rightPanelOpen })),
+  selectElement: (selectedElementId) => {
+    selection.select(selectedElementId);
+    set({ selectedElementId });
+  },
+  setZoom: (zoom) => set({ zoom: clampZoom(zoom) }),
+  setZoomPan: (zoom, pan) => set({ zoom: clampZoom(zoom), pan }),
+  setPan: (x, y) => set({ pan: { x: Number.isFinite(x) ? x : 0, y: Number.isFinite(y) ? y : 0 } }),
+  toggleLeftPanel: () => set((state) => {
+    const leftPanelOpen = !state.leftPanelOpen;
+    return {
+      leftPanelOpen,
+      rightPanelOpen: leftPanelOpen && state.viewportMode !== 'desktop' ? false : state.rightPanelOpen,
+    };
+  }),
+  toggleRightPanel: () => set((state) => {
+    const rightPanelOpen = !state.rightPanelOpen;
+    return {
+      rightPanelOpen,
+      leftPanelOpen: rightPanelOpen && state.viewportMode !== 'desktop' ? false : state.leftPanelOpen,
+    };
+  }),
+  startWithDefaultDocument: (document) => {
+    documentStore.getState().replaceDocument(document);
+    const firstElementId = document.elements[0]?.id ?? null;
+    selection.select(firstElementId);
+    set({ selectedElementId: firstElementId, starterTextId: firstElementId });
+  },
+  clearStarterText: () => set({ starterTextId: null }),
   syncPanelsForViewport: (width) => set((state) => {
     const nextMode = viewportMode(width);
     if (nextMode === state.viewportMode) return state;
@@ -152,6 +202,16 @@ export const useEditorStore = create<EditorState>((set) => ({
     return { presetSizeStep };
   }),
 }));
+
+// Undo, Redo and a replaced document change the document without going through the editor store.
+// Left alone, the selection then names a layer that is gone: the inspector empties and the layer
+// commands do nothing. The tracker moves it to the layer in its place, and back to it on Redo.
+documentStore.subscribe((current, previous) => {
+  if (current.document === previous.document) return;
+  const selectedElementId = selection.documentChanged(previous.document, current.document);
+  if (selectedElementId !== useEditorStore.getState().selectedElementId)
+    useEditorStore.setState({ selectedElementId });
+});
 
 function viewportMode(width: number): ViewportMode {
   if (width <= 740) return 'mobile';

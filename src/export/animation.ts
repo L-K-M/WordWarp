@@ -1,20 +1,29 @@
-import { documentAnimationDuration, evaluateDocumentAtTime } from '../animation/evaluate';
-import { roundOutBounds, unionBounds, type Bounds } from '../geometry/bounds';
 import { createId } from '../lib/id';
 import type { WordWarpDocument } from '../model/types';
-import { createCanvasSurface, get2dContext } from '../render/surface';
-import type { EncodeAnimationResponse } from '../workers/encode-protocol';
-import { encodeApng, encodeGif } from './animation-codec';
-import { planAnimationFrames } from './animation-budget';
-import { getExportBounds, validateExportSize } from './bounds';
-import { renderRgbaOnSurface } from './render-png';
-import { ensureFontsForDocument } from '../text/fonts';
+import type { AnimationWorkerRequest, AnimationWorkerResponse } from '../workers/animation-protocol';
+
+import {
+  ExportCancelledError,
+  isExportCancelled,
+  runAnimationExport,
+  type AnimationFormat,
+  type AnimationPhase,
+  type AnimationRunResult,
+} from './animation-run';
+import { exportFilename } from './filename';
+
+export { isExportCancelled };
 
 export interface AnimationExportOptions {
-  format: 'apng' | 'gif';
+  format: AnimationFormat;
   fps?: number;
   scale?: number;
+  /** 0..1 over the whole job; rendering fills 0..0.9 and encoding completes the rest. */
   onProgress?: (progress: number) => void;
+  /** Reported when the exporter moves from rendering frames to encoding them. */
+  onPhase?: (phase: AnimationPhase) => void;
+  /** Abort to stop an export. A running worker is terminated immediately. */
+  signal?: AbortSignal;
   /** Custom native URL schemes cannot create module workers. Encoding semantics stay shared. */
   useWorker?: boolean;
 }
@@ -43,54 +52,139 @@ export async function exportAnimation(
   document: WordWarpDocument,
   options: AnimationExportOptions,
 ): Promise<AnimationExport> {
-  const requestedFps = options.fps ?? 12;
-  if (!Number.isFinite(requestedFps)) throw new Error('Animation FPS must be a finite number');
-  const fps = Math.min(30, Math.max(1, Math.round(requestedFps)));
-  const scale = options.scale ?? 1;
-  if (!Number.isFinite(scale) || scale <= 0) throw new Error('Animation scale must be positive');
-  const duration = documentAnimationDuration(document);
-  if (duration > 30) throw new Error('Animation loops longer than 30 seconds cannot be exported yet');
-  // Frames render on the main thread, so the window's font set needs every bundled family before
-  // the first measurement.
-  await ensureFontsForDocument(document);
-  // Bounds and frame count settle together: the export bounds are the union of the content over
-  // the frames that get rendered, so the planner measures again whenever it lowers the count.
-  const plan = planAnimationFrames(duration, fps, (candidate) => {
-    const measured = measureAnimationBounds(document, candidate);
-    return { ...validateExportSize(measured, scale), bounds: measured };
-  });
-  const { frameCount } = plan;
-  const { width, height, bounds } = plan.size;
-  const frames: ArrayBuffer[] = [];
-
-  for (let frame = 0; frame < frameCount; frame += 1) {
-    const evaluated = evaluateDocumentAtTime(document, frame / frameCount);
-    const rendered = renderRgbaOnSurface(evaluated, scale, () => createCanvasSurface(1, 1), bounds);
-    // `renderRgbaOnSurface` allocates each frame's buffer at exactly this size and keeps no
-    // reference to it, so it can be transferred to the worker as-is. Copying it first would put a
-    // second full frame on the heap at the one moment the budget is already at its tightest.
-    frames.push(rendered.pixels.buffer);
-    options.onProgress?.((frame + 1) / (frameCount + 1));
-    await yieldToBrowser();
-  }
-
-  const delays = frameDelays(options.format, duration, frameCount);
-  const bytes = options.useWorker === false
-    ? new Uint8Array(options.format === 'apng' ? encodeApng(frames, width, height, delays) : encodeGif(frames, width, height, delays)).buffer
-    : await encodeInWorker(options.format, frames, width, height, delays);
-  options.onProgress?.(1);
+  if (options.signal?.aborted) throw new ExportCancelledError();
+  const result = await runExport(document, options);
   const mime = options.format === 'apng' ? 'image/apng' : 'image/gif';
   const extension = options.format;
   return {
-    blob: new Blob([new Uint8Array(bytes).buffer], { type: mime }),
-    filename: `${safeFilename(document.name)}.${extension}`,
-    width,
-    height,
-    frameCount,
-    fps: plan.fps,
-    requestedFps: plan.requestedFps,
-    reduced: plan.reduced,
+    blob: new Blob([new Uint8Array(result.bytes).buffer], { type: mime }),
+    filename: exportFilename(document, extension),
+    width: result.width,
+    height: result.height,
+    frameCount: result.frameCount,
+    fps: result.fps,
+    requestedFps: result.requestedFps,
+    reduced: result.reduced,
   };
+}
+
+/** The worker never received any work, so trying the direct renderer is safe. */
+class WorkerStartError extends Error {}
+
+async function runExport(
+  document: WordWarpDocument,
+  options: AnimationExportOptions,
+): Promise<AnimationRunResult> {
+  if (
+    options.useWorker === false
+    || typeof Worker === 'undefined'
+    || typeof OffscreenCanvas === 'undefined'
+  ) {
+    return runAnimationExport(document, options);
+  }
+
+  let worker: Worker;
+  try {
+    worker = new Worker(new URL('../workers/animation.worker.ts', import.meta.url), {
+      type: 'module',
+      name: 'wordwarp-animation',
+    });
+  } catch {
+    return runAnimationExport(document, options);
+  }
+
+  try {
+    return await encodeInWorker(worker, document, options);
+  } catch (error) {
+    if (error instanceof WorkerStartError) return runAnimationExport(document, options);
+    throw error;
+  }
+}
+
+async function encodeInWorker(
+  worker: Worker,
+  document: WordWarpDocument,
+  options: AnimationExportOptions,
+): Promise<AnimationRunResult> {
+  const id = createId();
+  return await new Promise<AnimationRunResult>((resolve, reject) => {
+    let settled = false;
+    let started = false;
+    let timeout: ReturnType<typeof globalThis.setTimeout> | undefined;
+    const finish = (complete: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (timeout !== undefined) globalThis.clearTimeout(timeout);
+      options.signal?.removeEventListener('abort', abort);
+      worker.terminate();
+      complete();
+    };
+    const abort = () => finish(() => reject(new ExportCancelledError()));
+    // Only silence is an error: a long render that keeps reporting progress may take as long as it
+    // needs, while a stalled worker still times out after two minutes without a message.
+    const resetTimeout = () => {
+      if (timeout !== undefined) globalThis.clearTimeout(timeout);
+      timeout = globalThis.setTimeout(() => {
+        finish(() => reject(new Error('Animation export timed out')));
+      }, 120_000);
+    };
+    const failWorker = (message: string) => {
+      finish(() => reject(started ? new Error(message) : new WorkerStartError(message)));
+    };
+    resetTimeout();
+    if (options.signal?.aborted) {
+      finish(() => reject(new ExportCancelledError()));
+      return;
+    }
+    options.signal?.addEventListener('abort', abort, { once: true });
+
+    worker.onmessage = (event: MessageEvent<AnimationWorkerResponse>) => {
+      if (settled) return;
+      const message = event.data;
+      if (message.id !== id) return;
+      started = true;
+      if (message.type === 'animation-ready') return;
+      if (message.type === 'animation-progress') {
+        resetTimeout();
+        options.onPhase?.(message.phase);
+        options.onProgress?.(message.progress);
+        return;
+      }
+      if (message.type === 'animation-error') {
+        if (message.stack) console.error(message.stack);
+        finish(() => reject(new Error(message.message)));
+        return;
+      }
+      finish(() => resolve({
+        bytes: new Uint8Array(message.bytes),
+        width: message.width,
+        height: message.height,
+        frameCount: message.frameCount,
+        fps: message.fps,
+        requestedFps: message.requestedFps,
+        reduced: message.reduced,
+      }));
+    };
+    worker.onerror = (event) => {
+      failWorker(event.message || 'Animation worker failed');
+    };
+    worker.onmessageerror = () => {
+      failWorker('Animation worker returned an unreadable response');
+    };
+    try {
+      const request: AnimationWorkerRequest = {
+        type: 'export-animation',
+        id,
+        document,
+        format: options.format,
+        fps: options.fps,
+        scale: options.scale,
+      };
+      worker.postMessage(request);
+    } catch (error) {
+      finish(() => reject(new WorkerStartError('The animation worker could not be started', { cause: error })));
+    }
+  });
 }
 
 export function downloadAnimation(result: AnimationExport): void {
@@ -102,85 +196,3 @@ export function downloadAnimation(result: AnimationExport): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-async function encodeInWorker(
-  format: 'apng' | 'gif',
-  frames: ArrayBuffer[],
-  width: number,
-  height: number,
-  delays: number[],
-): Promise<ArrayBuffer> {
-  if (typeof Worker === 'undefined') {
-    const encoded = format === 'apng'
-      ? encodeApng(frames, width, height, delays)
-      : encodeGif(frames, width, height, delays);
-    return new Uint8Array(encoded).buffer;
-  }
-  const worker = new Worker(new URL('../workers/encode.worker.ts', import.meta.url), {
-    type: 'module',
-    name: 'wordwarp-encoder',
-  });
-  const id = createId();
-  return await new Promise<ArrayBuffer>((resolve, reject) => {
-    let settled = false;
-    const timeout = globalThis.setTimeout(() => {
-      finish(() => reject(new Error('Animation encoding timed out')));
-    }, 120_000);
-    const finish = (complete: () => void) => {
-      if (settled) return;
-      settled = true;
-      globalThis.clearTimeout(timeout);
-      worker.terminate();
-      complete();
-    };
-    worker.onmessage = (event: MessageEvent<EncodeAnimationResponse>) => {
-      if (event.data.id !== id) return;
-      finish(() => {
-        if (event.data.type === 'encode-error') reject(new Error(event.data.message));
-        else resolve(event.data.bytes);
-      });
-    };
-    worker.onerror = (event) => {
-      finish(() => reject(new Error(event.message || 'Animation worker failed')));
-    };
-    worker.onmessageerror = () => finish(() => reject(new Error('Animation worker returned an unreadable response')));
-    try {
-      worker.postMessage(
-        { type: 'encode-animation', id, format, frames, width, height, delays },
-        frames,
-      );
-    } catch (error) {
-      finish(() => reject(error instanceof Error ? error : new Error('Could not start animation encoding', { cause: error })));
-    }
-  });
-}
-
-function measureAnimationBounds(document: WordWarpDocument, frameCount: number): Bounds {
-  const surface = createCanvasSurface(1, 1);
-  const context = get2dContext(surface, true);
-  let bounds: Bounds | null = null;
-  for (let frame = 0; frame < frameCount; frame += 1) {
-    const evaluated = evaluateDocumentAtTime(document, frame / frameCount);
-    bounds = unionBounds(bounds, getExportBounds(evaluated, context));
-  }
-  return roundOutBounds(bounds ?? getExportBounds(document, context));
-}
-
-function frameDelays(format: 'apng' | 'gif', duration: number, frameCount: number): number[] {
-  const unitsPerSecond = format === 'gif' ? 100 : 1000;
-  const unitMilliseconds = 1000 / unitsPerSecond;
-  const totalUnits = Math.max(frameCount, Math.round(duration * unitsPerSecond));
-  return Array.from({ length: frameCount }, (_, frame) => {
-    const start = Math.round((frame * totalUnits) / frameCount);
-    const end = Math.round(((frame + 1) * totalUnits) / frameCount);
-    return Math.max(unitMilliseconds, (end - start) * unitMilliseconds);
-  });
-}
-
-function yieldToBrowser(): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, 0));
-}
-
-function safeFilename(name: string): string {
-  const cleaned = name.trim().replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '');
-  return cleaned || 'wordwarp';
-}

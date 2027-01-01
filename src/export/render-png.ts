@@ -10,7 +10,7 @@ import {
   renderDocument2d,
 } from '../render/fallback2d/renderer';
 import { get2dContext } from '../render/surface';
-import { ensureFontsForDocument, missingBundledFonts } from '../text/fonts';
+import { ensureFontsForDocument, missingBundledFontMessage } from '../text/fonts';
 
 export interface RenderedPng {
   bytes: Uint8Array;
@@ -39,7 +39,7 @@ export async function renderPngOnSurface(
 ): Promise<RenderedPng> {
   // Bundled fonts must be registered before any text is measured or drawn -- in a worker (the
   // preferred export path) that set is separate from the window's, so this cannot be hoisted to
-  // the caller. A font that fails to load leaves the fallback face in place rather than failing.
+  // the caller.
   await ensureFontsForDocument(document);
   const rendered = renderRgbaOnSurface(document, scale, createSurface);
   const bytes = await encodePngPixels(rendered.pixels, rendered.width, rendered.height);
@@ -51,8 +51,8 @@ export async function renderPngOnSurface(
  *
  * Precondition: every bundled font the document uses must already be registered in this realm's
  * FontFaceSet -- call `ensureFontsForDocument` first (`renderPngOnSurface` and `exportAnimation`
- * both do). Skipping it renders fallback glyphs instead of failing, which is worse: it is wrong
- * silently.
+ * both do). Missing faces are rejected because rendering fallback glyphs would produce the wrong
+ * image silently.
  */
 export function renderRgbaOnSurface(
   document: WordWarpDocument,
@@ -60,11 +60,8 @@ export function renderRgbaOnSurface(
   createSurface: () => ExportSurface,
   fixedBounds?: Bounds,
 ): RenderedRgba {
-  // The precondition from the docstring, enforced as a signal rather than a silent wrong render.
-  const missingFonts = missingBundledFonts(document);
-  if (missingFonts.length > 0) {
-    console.warn(`WordWarp is rendering with unloaded bundled fonts (${missingFonts.join(', ')}); call ensureFontsForDocument first`);
-  }
+  const missingFontMessage = missingBundledFontMessage(document);
+  if (missingFontMessage) throw new Error(missingFontMessage);
   const surface = createSurface();
   const context = get2dContext(surface, true);
   const bounds = fixedBounds ?? getExportBounds(document, context);
@@ -76,7 +73,7 @@ export function renderRgbaOnSurface(
   const maximumReach = maximumEffectReach(document, context, bounds);
   const scaledReach = Math.ceil(maximumReach * scale);
   if (shouldTile && scaledReach > 1024) {
-    throw new Error('Effects on this large export require more than 1024 pixels of tile overlap');
+    throw new Error('This artwork needs more than 1024 pixels of overlap between export tiles. Export at a lower resolution.');
   }
   const halo = shouldTile ? scaledReach : 0;
   const coreSize = Math.max(512, 4096 - halo * 2);

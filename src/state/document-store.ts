@@ -150,10 +150,14 @@ export function createDocumentStore(
       set((state) => {
         if (state.transaction || state.past.length === 0) return state;
         const entry = state.past.at(-1)!;
+        // A new edit must be able to undo back to the position the user just chose.
+        const past = state.past.slice(0, -1);
+        const previous = past.at(-1);
+        if (previous?.mergeKey) past[past.length - 1] = { ...previous, mergeKey: undefined };
         return {
           ...state,
           document: applyPatches(state.document, entry.inversePatches),
-          past: state.past.slice(0, -1),
+          past,
           future: [...state.future, entry],
         };
       });
@@ -166,7 +170,8 @@ export function createDocumentStore(
         return {
           ...state,
           document: applyPatches(state.document, entry.patches),
-          past: [...state.past, entry].slice(-HISTORY_LIMIT),
+          // Redo also ends the restored group, even inside the merge window.
+          past: [...state.past, { ...entry, mergeKey: undefined }].slice(-HISTORY_LIMIT),
           future: state.future.slice(0, -1),
         };
       });

@@ -29,6 +29,16 @@ body {
   position: absolute;
   transform: translate(-50%, -50%);
 }
+/* The shared canvas describes its keys to screen readers; the text must not lie over the artwork. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .artboard {
   position: relative;
   width: 100%;
@@ -68,6 +78,13 @@ body {
 .selection-outline {
   stroke: #1675e8;
   stroke-width: 1.5;
+}
+/* Alignment guides while a layer is dragged near an edge or centre line. */
+.snap-guide {
+  stroke: #f02e8c;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+  vector-effect: non-scaling-stroke;
 }
 .selection-handles {
   pointer-events: none;

@@ -10,6 +10,15 @@ macOS WKWebView and Ubuntu WebKitGTK use the object transport at
 `wordwarp://app/native.html`; Android uses its bundled WebViewAssetLoader origin.
 Adding the GTK host does not change the bridge or document schema version.
 
+## Limits
+The document schema sets no bounds on size. Every state event carries the whole document and
+inspector, and each layer is rendered on every edit, so the bridge refuses a document with more
+than 256 layers, 128 effects or 64 animation tracks on a layer, 1,024 nodes in a path, or more
+than 1 MB as JSON. The add commands stop at the same counts. The message names the count. The
+inspector offers the first 128 nodes of a path warp for editing and names the total; the other
+nodes are kept as they are. A host whose recovery snapshot is refused at start keeps that file
+beside the new snapshot rather than letting the first edit write over it.
+
 ## Commands
 Every command includes type plus the listed properties.
 - setText {text}: selected text, max 5000 UTF-16 characters.
@@ -36,6 +45,7 @@ Document/state layer order is back to front; native lists display it reversed.
 - state {state:State}: document/history/selection updates.
 - view {view:View}: viewport/playback updates, no autosave required.
 - rendered {revision,width,height}.
+- render-failed {message}: the preview renderer failed. The canvas shows the message itself.
 - document {id,document}: response to getDocument.
 - restored {id?:string}: successful restore/new.
 - exportProgress {id,progress:number}: 0…1.
@@ -66,7 +76,8 @@ Open/restore use existing schema migrations. Preview/export share rendering. Ges
 bounded undo transactions. Saved .wordwarp files are plain document JSON, interoperable
 with web editor; document schema remains version 3. Exports snapshot at receipt. Animation
 reports budget-adjusted frame rates. Hosts validate request IDs/base64 and use native file dialogs.
-Bundled font choices render offline. Missing imported fonts produce a useful error.
+Bundled font choices render offline. A document that names a font that is not bundled is
+refused with an explanation.
 
 Android keeps an active layer transform on the canvas until release, cancellation,
 pinch takeover, backgrounding or the next host command. The latest position then

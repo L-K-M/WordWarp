@@ -77,9 +77,21 @@ test('boots the complete native preset catalog with no web controls, network dep
   await expect(page.locator('canvas')).toHaveCount(1);
   await expect(page.locator('input, textarea, select')).toHaveCount(0);
   expect(await page.evaluate(() => navigator.serviceWorker.getRegistrations().then((items) => items.length))).toBe(0);
-  expect(requests.every((url) => new URL(url).origin === 'http://127.0.0.1:4174')).toBe(true);
+  // The page's own origin, whichever port the preview server was given.
+  expect(requests.every((url) => new URL(url).origin === new URL(page.url()).origin)).toBe(true);
   expect(requests.some((url) => /(?:sw\.js|manifest\.webmanifest)/.test(url))).toBe(false);
   expect(await events(page, 'error')).toEqual([]);
+});
+
+test('describes the canvas keys to screen readers without covering the artwork', async ({ page }) => {
+  await launch(page, 'android');
+  await rendered(page);
+  const help = page.locator('#canvas-keyboard-help');
+  // The native canvas answers to the arrow keys only; the hosts have their own Delete and text field.
+  await expect(help).toHaveText('Arrow keys move the selected layer by one pixel; Shift plus arrow keys move ten.');
+  const box = (await help.boundingBox())!;
+  expect(box.width).toBeLessThanOrEqual(1);
+  expect(box.height).toBeLessThanOrEqual(1);
 });
 
 test('round-trips native text safely, preserves it when picking a preset, and supports undo and redo', async ({ page }) => {
@@ -142,6 +154,16 @@ test('coalesces rapid Android edits to the latest preview and exports a determin
   expect(doubled.width).toBe(first.width * 2);
   expect(doubled.height).toBe(first.height * 2);
   expect(await events(page, 'error')).toEqual([]);
+});
+
+test('names every export after the artwork, in any script', async ({ page }) => {
+  await launch(page);
+  await dispatch(page, { type: 'setText', text: 'Café 日本' });
+  await rendered(page);
+  expect((await exportPng(page, 'named')).filename).toBe('Café-日本.png');
+  await dispatch(page, { type: 'export', id: 'named-gif', format: 'gif', scale: 1, fps: 4 });
+  await expect.poll(async () => (await events(page, 'export')).find((event) => event.id === 'named-gif')?.filename)
+    .toBe('Café-日本.gif');
 });
 
 test('captures the document at export request time even when another edit arrives immediately', async ({ page }) => {
@@ -246,6 +268,162 @@ test('manages text and stamp layers with locks, stable identities, ordering, and
   expect((await rendered(page)).text).toBe('Second layer');
 });
 
+test('keeps the selected layer and its style through Duplicate, effect order changes, Undo and Redo', async ({ page }) => {
+  await launch(page);
+  const sourceId = (await currentState(page)).selectedElementId!;
+  await dispatch(page, { type: 'setPreset', presetId: 'gold-bar' });
+
+  // A duplicate has the same style, so the style list names it there too.
+  await dispatch(page, { type: 'layer', action: 'duplicate', elementId: sourceId });
+  let state = await currentState(page);
+  const copyId = state.selectedElementId!;
+  expect(state.presetId).toBe('gold-bar');
+  const firstEffect = state.document.elements.at(-1)!.effects[0];
+
+  // Moving the back-most effect toward the front does not make the style unknown.
+  await dispatch(page, { type: 'effect', action: 'up', effectId: firstEffect.id });
+  state = await currentState(page);
+  expect(state.document.elements.at(-1)!.effects[0].id).not.toBe(firstEffect.id);
+  expect(state.presetId).toBe('gold-bar');
+
+  // Undoing a step that removes the selected layer selects the layer in its place, and Redo
+  // selects the layer again, as before the Undo.
+  await dispatch(page, { type: 'undo' });
+  state = await currentState(page);
+  expect(state.selectedElementId).toBe(copyId);
+  await dispatch(page, { type: 'undo' });
+  state = await currentState(page);
+  expect(state.selectedElementId).toBe(sourceId);
+  expect(state.presetId).toBe('gold-bar');
+  await dispatch(page, { type: 'redo' });
+  state = await currentState(page);
+  expect(state.selectedElementId).toBe(copyId);
+  expect(state.presetId).toBe('gold-bar');
+  await dispatch(page, { type: 'undo' });
+  expect((await currentState(page)).selectedElementId).toBe(sourceId);
+
+  await dispatch(page, { type: 'addText' });
+  const addedId = (await currentState(page)).selectedElementId!;
+  await dispatch(page, { type: 'undo' });
+  // The layer the text was added after.
+  expect((await currentState(page)).selectedElementId).toBe(sourceId);
+  await dispatch(page, { type: 'redo' });
+  state = await currentState(page);
+  expect(state.layers.map((layer) => layer.id)).toEqual([sourceId, addedId]);
+  expect(state.selectedElementId).toBe(addedId);
+  // Choosing a layer while the other one is gone is kept: nothing is owed to Redo any more.
+  await dispatch(page, { type: 'undo' });
+  await dispatch(page, { type: 'select', elementId: sourceId });
+  await dispatch(page, { type: 'redo' });
+  expect((await currentState(page)).selectedElementId).toBe(sourceId);
+  await dispatch(page, { type: 'select', elementId: addedId });
+
+  // Once none of a style's effects are left, the layer has no style to name.
+  await dispatch(page, { type: 'select', elementId: addedId });
+  await dispatch(page, { type: 'setPreset', presetId: 'chrome-classic' });
+  const styled = (await currentState(page)).document.elements[1];
+  for (const effect of styled.effects)
+    await dispatch(page, { type: 'effect', action: 'delete', effectId: effect.id });
+  expect((await currentState(page)).presetId).toBeNull();
+  expect(await rendered(page).then((current) => current.selectedElementId)).toBe(addedId);
+  expect(await events(page, 'error')).toEqual([]);
+});
+
+test('refuses documents and edits beyond what the editors can hold, and bounds the path nodes it offers', async ({ page }) => {
+  await launch(page, 'android');
+  const initial = (await currentState(page)).document;
+  const layer = initial.elements[0] as TextElement;
+  const withLayers = (count: number) => ({
+    ...structuredClone(initial),
+    elements: Array.from({ length: count }, (_, index) => ({ ...structuredClone(layer), id: `layer-${index}`, visible: false })),
+  });
+  const withEffects = (count: number) => ({
+    ...structuredClone(initial),
+    elements: [{ ...structuredClone(layer), effects: Array.from({ length: count }, (_, index) => ({ ...structuredClone(layer.effects[0]), id: `effect-${index}`, enabled: false })) }],
+  });
+  const withTracks = (count: number) => ({
+    ...structuredClone(initial),
+    elements: [{ ...structuredClone(layer), animations: Array.from({ length: count }, (_, index) => ({ id: `track-${index}`, kind: 'pulse', enabled: false, duration: 1, params: { amount: 0.2 }, seed: 1 })) }],
+  });
+
+  // A document over a limit is refused with its size, and the open one stays as it was. The
+  // last one is refused by the bound on the whole document, which covers long names and ids.
+  const messages: string[] = [];
+  for (const [name, document] of [
+    ['layers', withLayers(257)],
+    ['effects', withEffects(129)],
+    ['tracks', withTracks(65)],
+    ['name', { ...structuredClone(initial), name: 'n'.repeat(1_100_000) }],
+  ] as const) {
+    const errorsBefore = (await events(page, 'error')).length;
+    await dispatch(page, { type: 'restore', id: `too-many-${name}`, document });
+    await expect.poll(async () => (await events(page, 'error')).length).toBe(errorsBefore + 1);
+    messages.push((await events(page, 'error')).at(-1)?.message ?? '');
+    expect((await currentState(page)).document).toEqual(initial);
+  }
+  expect(messages).toEqual([
+    'The document has 257 layers. This app supports up to 256 layers in a document.',
+    'The document has 129 effects on one layer. This app supports up to 128 effects on a layer.',
+    'The document has 65 animation tracks on one layer. This app supports up to 64 animation tracks on a layer.',
+    'This document takes 1.10 MB. This app supports documents up to 1 MB.',
+  ]);
+
+  // A document at the limits opens, and one more of each is refused as well.
+  for (const [name, document, command, message] of [
+    ['duplicate', withLayers(256), { type: 'layer', action: 'duplicate', elementId: 'layer-0' }, 'The document would have 257 layers. This app supports up to 256 layers in a document.'],
+    ['bytes', { ...structuredClone(initial), name: 'n'.repeat(990_000) }, { type: 'setText', text: '字'.repeat(5000) }, 'This document takes 1.01 MB. This app supports documents up to 1 MB.'],
+    ['layers', withLayers(256), { type: 'addText' }, 'The document would have 257 layers. This app supports up to 256 layers in a document.'],
+    ['effects', withEffects(128), { type: 'effect', action: 'add', kind: 'stroke' }, 'The document would have 129 effects on one layer. This app supports up to 128 effects on a layer.'],
+    ['tracks', withTracks(64), { type: 'animation', action: 'add', kind: 'pulse' }, 'The document would have 65 animation tracks on one layer. This app supports up to 64 animation tracks on a layer.'],
+  ] as const) {
+    await dispatch(page, { type: 'restore', id: `at-limit-${name}`, document });
+    await expect.poll(async () => (await events(page, 'restored')).some((event) => event.id === `at-limit-${name}`)).toBe(true);
+    await rendered(page);
+    const before = await currentState(page);
+    const errorsBefore = (await events(page, 'error')).length;
+    await dispatch(page, command);
+    await expect.poll(async () => (await events(page, 'error')).length).toBe(errorsBefore + 1);
+    expect((await events(page, 'error')).at(-1)?.message).toBe(message);
+    expect((await currentState(page)).document).toEqual(before.document);
+    expect((await currentState(page)).selectedElementId).toBe(before.selectedElementId);
+  }
+
+  // A path with more nodes than the editors support is refused like the rest.
+  const nodes = (count: number) => ({
+    commands: [
+      { type: 'M', point: [0, 0.5] },
+      ...Array.from({ length: count - 1 }, (_, index) => ({ type: 'L', point: [Math.min(1, index / count), 0.5] })),
+    ],
+  });
+  const withPath = (count: number) => ({
+    ...structuredClone(initial),
+    elements: [{ ...structuredClone(layer), warp: { ...layer.warp, kind: 'path', path: nodes(count) } }],
+  });
+  const refusedBefore = (await events(page, 'error')).length;
+  await dispatch(page, { type: 'restore', id: 'endless-path', document: withPath(20001) });
+  await expect.poll(async () => (await events(page, 'error')).length).toBe(refusedBefore + 1);
+  expect((await events(page, 'error')).at(-1)?.message).toBe(
+    'The document has 20001 nodes in one path. This app supports up to 1024 nodes in a path.',
+  );
+
+  // A long path warp keeps all of its nodes; the inspector offers the first ones for editing.
+  await dispatch(page, { type: 'restore', id: 'long-path', document: withPath(1024) });
+  await expect.poll(async () => (await events(page, 'restored')).some((event) => event.id === 'long-path')).toBe(true);
+  await rendered(page);
+  const state = await currentState(page);
+  expect((state.document.elements[0] as TextElement).warp.path?.commands).toHaveLength(1024);
+  // Every state event carries the whole document and inspector, so their size is what each edit
+  // costs the host.
+  expect(JSON.stringify(state).length).toBeLessThan(300_000);
+  const labels: string[] = [];
+  const visit = (sections: InspectorSection[]) => { for (const section of sections) { labels.push(section.label); visit(section.children ?? []); } };
+  visit(state.inspector);
+  expect(labels).toContain('Path nodes (first 128 of 1024)');
+  await dispatch(page, { type: 'setText', text: 'Still quick' });
+  expect((await currentState(page)).text).toBe('Still quick');
+  expect((await exportPng(page, 'after-limits')).width).toBeGreaterThan(0);
+});
+
 test('edits native inspector fields, gradient stops and effect order through the safe field catalog', async ({ page }) => {
   await launch(page);
   await setField(page, ['elements', 0, 'layout', 'size'], 96);
@@ -336,6 +514,22 @@ for (const host of ['mac', 'android'] as const) {
     expect([...Buffer.from(png.base64, 'base64').subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
   });
 }
+
+test('shows the guide a dragged layer snaps to', async ({ page }) => {
+  await launch(page);
+  await rendered(page);
+  const canvas = (await page.locator('canvas').boundingBox())!;
+  const centre = { x: canvas.x + canvas.width / 2, y: canvas.y + canvas.height / 2 };
+  await page.mouse.move(centre.x, centre.y);
+  await page.mouse.down();
+  await page.mouse.move(centre.x + 3, centre.y + 3, { steps: 3 });
+  // The layer starts at the centre, so both centre lines hold it.
+  await expect(page.locator('.snap-guide')).toHaveCount(2);
+  for (const guide of await page.locator('.snap-guide').all()) await expect(guide).not.toHaveCSS('stroke', 'none');
+  await page.mouse.up();
+  await expect(page.locator('.snap-guide')).toHaveCount(0);
+  expect(await events(page, 'error')).toEqual([]);
+});
 
 test('moves and resizes artwork with real canvas gestures, undoes each gesture, and pans without editing', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -428,12 +622,20 @@ test('Android draws locally during a drag, commits once and refines the preview'
   const y = Math.round(box.y + box.height / 2);
   const initial = original.document.elements[0].transform;
   await page.mouse.move(x, y);
+  // Alt keeps the layer off the alignment guides, so it follows the pointer exactly.
+  await page.keyboard.down('Alt');
   await page.mouse.down();
   await page.mouse.move(x + 32, y, { steps: 8 });
-  await expect.poll(async () => (await outline.boundingBox())!.x).toBeCloseTo(box.x + 32, 0);
+  // WebKit includes different stroke extents in the SVG box while dragging.
+  // Its centre tracks the layer even when the outline grows on both sides.
+  await expect.poll(async () => {
+    const moved = (await outline.boundingBox())!;
+    return moved.x + moved.width / 2;
+  }).toBeCloseTo(box.x + box.width / 2 + 32, 1);
   await expect(canvas).toHaveAttribute('width', '400');
   expect(await events(page, 'state')).toHaveLength(0);
   await page.mouse.up();
+  await page.keyboard.up('Alt');
   const updated = await rendered(page);
   expect(await events(page, 'state')).toHaveLength(1);
   expect(updated.document.elements[0].transform.x).toBeCloseTo(initial.x + 32 * width / (await canvas.boundingBox())!.width, 1);
@@ -515,6 +717,76 @@ test('releases every touch after a pinch crosses the viewport and keeps gesture 
   await expect.poll(async () => (await currentState(page)).document.elements[0].transform.x).toBeGreaterThan(original.x);
   await dispatch(page, { type: 'undo' });
   expect((await currentState(page)).document.elements[0].transform).toEqual(original);
+  expect(await events(page, 'error')).toEqual([]);
+});
+
+/** The document canvas point that sits under a viewport point, from the laid-out artboard. */
+async function canvasPoint(page: Page, canvas: { width: number; height: number }, x: number, y: number): Promise<[number, number]> {
+  return page.evaluate<[number, number], [number, number, number, number]>(([clientX, clientY, width, height]) => {
+    const rect = document.querySelector('.render-artboard')!.getBoundingClientRect();
+    return [((clientX - rect.left) / rect.width) * width, ((clientY - rect.top) / rect.height) * height];
+  }, [x, y, canvas.width, canvas.height]);
+}
+
+/** The zoom the artboard is laid out at, read back after React has committed a new size. */
+async function displayedZoom(page: Page, canvasWidth: number): Promise<number> {
+  return page.locator('.render-artboard').evaluate<number, number>((element, width) => element.getBoundingClientRect().width / width, canvasWidth);
+}
+
+test('zooms toward the pointer and the pinch midpoint, and toward the centre for host zoom', async ({ page, browserName }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await launch(page);
+  await dispatch(page, { type: 'setText', text: 'Native' });
+  const { document } = await rendered(page);
+  const canvas = document.canvas;
+  // Fit leaves 36 px around the artboard on each side.
+  const fitted = Math.min((1280 - 72) / canvas.width, (900 - 72) / canvas.height);
+  const zoomNow = () => displayedZoom(page, canvas.width);
+  const viewport = (await page.locator('.native-viewport').boundingBox())!;
+  const anchor = { x: viewport.x + viewport.width * 0.3, y: viewport.y + viewport.height * 0.25 };
+  const artboard = page.locator('.native-artboard-position');
+  const artboardCentre = () => artboard.evaluate((element) => [parseFloat((element as HTMLElement).style.left), parseFloat((element as HTMLElement).style.top)]);
+
+  await dispatch(page, { type: 'setView', fit: true });
+  await expect.poll(zoomNow).toBeCloseTo(fitted, 5);
+  // Ctrl+wheel is the trackpad pinch on macOS, the zoom gesture on Linux.
+  const before = await canvasPoint(page, canvas, anchor.x, anchor.y);
+  await page.mouse.move(anchor.x, anchor.y);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -200);
+  await page.keyboard.up('Control');
+  await expect.poll(zoomNow).toBeGreaterThan(fitted * 4);
+  const after = await canvasPoint(page, canvas, anchor.x, anchor.y);
+  expect(Math.abs(after[0] - before[0])).toBeLessThan(canvas.width * 0.005);
+  expect(Math.abs(after[1] - before[1])).toBeLessThan(canvas.height * 0.005);
+
+  if (browserName === 'chromium') {
+    // A two-finger pinch keeps the point between the fingers fixed as well.
+    await dispatch(page, { type: 'setView', fit: true });
+    await expect.poll(zoomNow).toBeCloseTo(fitted, 5);
+    const pinch = { a: { id: 1, x: anchor.x - 60, y: anchor.y }, b: { id: 2, x: anchor.x + 60, y: anchor.y } };
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [pinch.a] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [pinch.a, pinch.b] });
+    const beforePinch = await canvasPoint(page, canvas, anchor.x, anchor.y);
+    pinch.a.x -= 40;
+    pinch.b.x += 40;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [pinch.a, pinch.b] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await cdp.detach();
+    await expect.poll(zoomNow).toBeGreaterThan(fitted * 1.2);
+    const afterPinch = await canvasPoint(page, canvas, anchor.x, anchor.y);
+    expect(Math.abs(afterPinch[0] - beforePinch[0])).toBeLessThan(canvas.width * 0.005);
+    expect(Math.abs(afterPinch[1] - beforePinch[1])).toBeLessThan(canvas.height * 0.005);
+  }
+
+  // Zoom chosen by the host (menu, toolbar, shortcuts) stays centred on the artboard.
+  await dispatch(page, { type: 'setView', fit: true });
+  await expect.poll(zoomNow).toBeCloseTo(fitted, 5);
+  const centre = await artboardCentre();
+  await dispatch(page, { type: 'setView', zoom: 0.5 });
+  await expect.poll(zoomNow).toBe(0.5);
+  expect(await artboardCentre()).toEqual(centre);
   expect(await events(page, 'error')).toEqual([]);
 });
 

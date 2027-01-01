@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import { decode } from 'fast-png';
 
 import { createEffect } from '../src/effects/defaults';
-import { createDefaultDocument } from '../src/model/defaults';
+import { createDefaultDocument, createStampElement } from '../src/model/defaults';
 import { encodeShareFragment } from '../src/share/url';
 import type { StrokeEffect, TextElement } from '../src/model/types';
 
@@ -144,3 +144,54 @@ test('authors a gradient fill in the inspector and exports the sweep', async ({ 
   expect(sawBlue).toBe(true);
   expect(saturated.size).toBeGreaterThan(40);
 });
+
+for (const mode of ['disabled', 'zero opacity', 'translucent'] as const) {
+  test(`text and stamp outlines survive a ${mode} fill`, async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name === 'mobile-chromium');
+    const document = createDefaultDocument({ documentId: 'coverage', now: '2020-01-01T00:00:00.000Z' });
+    Object.assign(document.canvas, { autoFit: false, width: 480, height: 240 });
+    const text = document.elements[0] as TextElement;
+    text.text = 'O';
+    text.layout.size = 100;
+    Object.assign(text.transform, { x: 120, y: 120, rotation: 0, skewX: 0 });
+    const stamp = createStampElement('rectangle', [360, 120]);
+    stamp.width = 100;
+    stamp.height = 80;
+    document.elements.push(stamp);
+    for (const element of [text, stamp]) {
+      const fill = createEffect('fill');
+      fill.enabled = mode !== 'disabled';
+      fill.opacity = mode === 'zero opacity' ? 0 : 1;
+      fill.paint = { kind: 'solid', color: [0, 0, 1, mode === 'translucent' ? 0.3 : 1] };
+      const stroke = createEffect('stroke');
+      stroke.width = 8;
+      stroke.position = 'outside';
+      stroke.paint = { kind: 'solid', color: [1, 0, 0, 1] };
+      element.effects = [fill, stroke];
+    }
+
+    await page.goto(`./#${encodeURI(encodeShareFragment(document).replace(/^#/, ''))}`);
+    await expect(page.getByLabel('Content')).toHaveValue('O');
+    await page.getByLabel('Export resolution').selectOption('1');
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: /Export PNG/ }).click();
+    const path = await (await download).path();
+    if (!path) throw new Error('Playwright did not provide the downloaded PNG path');
+    const image = decode(await readFile(path));
+    expect([image.width, image.height]).toEqual([480, 240]);
+
+    // The left half contains only text, the right half only the stamp.
+    let textOutline = 0;
+    let stampOutline = 0;
+    for (let i = 0; i < image.width * image.height; i += 1) {
+      if (Number(image.data[i * 4]) < 230 || Number(image.data[i * 4 + 2]) > 20 || Number(image.data[i * 4 + 3]) < 230) continue;
+      if (i % image.width < 240) textOutline += 1;
+      else stampOutline += 1;
+    }
+    expect.soft(textOutline).toBeGreaterThan(200);
+    expect.soft(stampOutline).toBeGreaterThan(500);
+    const center = (120 * image.width + 360) * 4;
+    const expectedAlpha = mode === 'translucent' ? 0.3 * 255 : 0;
+    expect(Math.abs(Number(image.data[center + 3]) - expectedAlpha)).toBeLessThan(2);
+  });
+}

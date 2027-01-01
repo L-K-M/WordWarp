@@ -1,5 +1,6 @@
 import { createCanvasSurface, get2dContext, type CanvasSurface } from '../surface';
 import { createPaintStyle } from '../fallback2d/paint';
+import { textureSeed } from '../../effects/texture-seed';
 import { alphaChannel, blurAlpha, offsetAlpha, signedDistanceField } from './fields';
 import type { Bounds } from '../../geometry/bounds';
 import type {
@@ -11,6 +12,11 @@ import type {
   Rgba,
   TextureOverlayEffect,
 } from '../../model/types';
+
+interface EffectLayer {
+  surface: CanvasSurface;
+  blendMode?: BlendMode;
+}
 
 interface EffectOptions {
   scale: number;
@@ -31,14 +37,12 @@ interface EffectOptions {
 
 export function renderEffectStack(
   face: CanvasSurface,
+  faceAlpha: Uint8Array,
   effects: Effect[],
   options: EffectOptions,
 ): CanvasSurface {
   const width = face.width;
   const height = face.height;
-  const faceContext = get2dContext(face, true);
-  const faceImage = faceContext.getImageData(0, 0, width, height);
-  const faceAlpha = alphaChannel(faceImage.data);
   const output = createCanvasSurface(width, height);
   const outputContext = get2dContext(output, true);
   let distance: Float32Array | null = null;
@@ -66,7 +70,7 @@ export function renderEffectStack(
       continue;
     }
     const layers = renderFaceEffect(effect, faceAlpha, getDistance, getPaintBounds, width, height, options);
-    for (const layer of layers) drawLayer(outputContext, layer, effect.blendMode);
+    for (const layer of layers) drawLayer(outputContext, layer.surface, layer.blendMode ?? effect.blendMode);
   }
 
   for (const effect of effects) {
@@ -204,7 +208,7 @@ function renderFaceEffect(
   width: number,
   height: number,
   options: EffectOptions,
-): CanvasSurface[] {
+): EffectLayer[] {
   if (effect.kind === 'fill' || effect.kind === 'reflection') return [];
 
   if (effect.kind === 'stroke') {
@@ -218,7 +222,7 @@ function renderFaceEffect(
     for (let index = 0; index < mask.length; index += 1) {
       mask[index] = Math.round(255 * bandCoverage(distance[index]!, lo, hi));
     }
-    return [colorizePaint(mask, width, height, effect.paint, effect.opacity, getPaintBounds())];
+    return [{ surface: colorizePaint(mask, width, height, effect.paint, effect.opacity, getPaintBounds()) }];
   }
 
   if (effect.kind === 'innerGlow') {
@@ -233,7 +237,7 @@ function renderFaceEffect(
       }
     }
     applyContour(mask, effect.contour);
-    return [colorizePaint(mask, width, height, effect.paint, effect.opacity, getPaintBounds())];
+    return [{ surface: colorizePaint(mask, width, height, effect.paint, effect.opacity, getPaintBounds()) }];
   }
 
   if (effect.kind === 'innerShadow') {
@@ -251,7 +255,7 @@ function renderFaceEffect(
       blurred[index] = Math.round(blurred[index]! * (faceAlpha[index]! / 255));
     }
     applyContour(blurred, effect.contour);
-    return [colorize(blurred, width, height, effect.color, effect.opacity)];
+    return [{ surface: colorize(blurred, width, height, effect.color, effect.opacity) }];
   }
 
   if (effect.kind === 'satin') {
@@ -267,13 +271,13 @@ function renderFaceEffect(
       mask[index] = Math.round((effect.invert ? 255 - difference : difference) * (faceAlpha[index]! / 255));
     }
     applyContour(mask, effect.contour);
-    return [colorize(mask, width, height, effect.color, effect.opacity)];
+    return [{ surface: colorize(mask, width, height, effect.color, effect.opacity) }];
   }
 
   if (effect.kind === 'bevel') return renderBevel(effect, faceAlpha, getDistance(), width, height, options);
 
   if (effect.kind === 'textureOverlay') {
-    return [renderTexture(effect, faceAlpha, getDistance, width, height, options)];
+    return [{ surface: renderTexture(effect, faceAlpha, getDistance, width, height, options) }];
   }
 
   return [];
@@ -286,7 +290,7 @@ function renderBevel(
   width: number,
   height: number,
   options: EffectOptions,
-): CanvasSurface[] {
+): EffectLayer[] {
   const size = Math.max(1, effect.size * options.scale);
   const angle = ((effect.useGlobalLight ? options.globalLight.angle : effect.angle) * Math.PI) / 180;
   const altitude = ((effect.useGlobalLight ? options.globalLight.altitude : effect.altitude) * Math.PI) / 180;
@@ -350,9 +354,18 @@ function renderBevel(
   }
   applyContour(highlight, effect.glossContour);
   applyContour(shadow, effect.glossContour);
+  // The light and shade of a bevel blend into the surface with their own modes (screen and
+  // multiply by default). A non-normal effect-level blend mode is an explicit override from the
+  // generic blend control, so it still wins when the user has set one.
   return [
-    colorize(highlight, width, height, effect.highlight.color, effect.opacity * effect.highlight.opacity),
-    colorize(shadow, width, height, effect.shadow.color, effect.opacity * effect.shadow.opacity),
+    {
+      surface: colorize(highlight, width, height, effect.highlight.color, effect.opacity * effect.highlight.opacity),
+      blendMode: effect.blendMode === 'normal' ? effect.highlight.blendMode : effect.blendMode,
+    },
+    {
+      surface: colorize(shadow, width, height, effect.shadow.color, effect.opacity * effect.shadow.opacity),
+      blendMode: effect.blendMode === 'normal' ? effect.shadow.blendMode : effect.blendMode,
+    },
   ];
 }
 
@@ -411,7 +424,9 @@ function renderTexture(
 ): CanvasSurface {
   const pixels = new Uint8ClampedArray(width * height * 4);
   const pattern = effect.source.type === 'procedural' ? effect.source.pattern : 'noise';
-  const seed = hashString(effect.id);
+  // Documents without an explicit seed keep the historic id-derived pattern; presets and new
+  // documents can pin a seed so applying the same look twice gives the same texture.
+  const seed = textureSeed(effect);
   // Every other procedural pattern is a function of the pixel grid alone. Topography is the first
   // that is a function of the *shape*, so it needs the distance field the bevel and stroke already
   // build -- read lazily so the other patterns never pay for it.
@@ -438,6 +453,11 @@ function renderTexture(
       const coverage = effect.clipToShape ? faceAlpha[index]! / 255 : 1;
       const globalX = x + options.originX;
       const globalY = y + options.originY;
+      // Procedural patterns describe artwork in logical document pixels, so undo the render
+      // scale before sampling: an export must put the same cells and facets in the same places
+      // as the preview. Mottle uses device coordinates with a cell size scaled below instead.
+      const logicalX = globalX / logicalScale;
+      const logicalY = globalY / logicalScale;
       const offset = index * 4;
       if (distance) {
         // The other patterns fill their whole rectangle with an opaque grey and rely on
@@ -460,34 +480,31 @@ function renderTexture(
       // here, and a hash thrown away on top of it is the last thing this loop needs.
       let value: number;
       if (pattern === 'weave') {
-        value = ((Math.floor(globalX / 3) + Math.floor(globalY / 3)) & 1) === 0 ? 0.8 : 0.25;
+        value = ((Math.floor(logicalX / 3) + Math.floor(logicalY / 3)) & 1) === 0 ? 0.8 : 0.25;
       } else if (pattern === 'halftone') {
-        value = (modulo(globalX, 8) - 4) ** 2 + (modulo(globalY, 8) - 4) ** 2 < 8 ? 0.9 : 0.1;
+        value = (modulo(logicalX, 8) - 4) ** 2 + (modulo(logicalY, 8) - 4) ** 2 < 8 ? 0.9 : 0.1;
       } else if (pattern === 'grain') {
-        value = 0.35 + hashNoise(globalX, globalY, seed) * 0.3;
+        value = 0.35 + hashNoise(logicalX, logicalY, seed) * 0.3;
       } else if (sampleMottle) {
         value = sampleMottle(globalX, globalY);
       } else if (pattern === 'crystal') {
-        // Cell size is quoted in logical document pixels, so undo the render scale before
-        // sampling: an export has to put the same facets in the same places as the preview.
         value = sampleCrystalTexture(
-          globalX / logicalScale,
-          globalY / logicalScale,
+          logicalX,
+          logicalY,
           seed,
           26 * effect.scale,
           effect.rotation,
         );
       } else if (pattern === 'stitch') {
-        // Thread spacing is quoted in logical document pixels, same as `crystal` above.
         value = sampleStitchTexture(
-          globalX / logicalScale,
-          globalY / logicalScale,
+          logicalX,
+          logicalY,
           seed,
           3.2 * effect.scale,
           effect.rotation,
         );
       } else {
-        value = hashNoise(globalX, globalY, seed);
+        value = hashNoise(logicalX, logicalY, seed);
       }
       const channel = Math.round(value * 255);
       pixels[offset] = channel;
@@ -725,6 +742,12 @@ function drawReflection(output: CanvasSurface, offset: number, heightRatio: numb
   context.drawImage(layer, 0, 0);
 }
 
+export function scanlineOffset(offset: number, basePeriod: number, scale: number): number {
+  // Keep the logical row chosen at 1x, then map it into the rendered period.
+  const period = Math.max(2, Math.round(basePeriod * scale));
+  return Math.round(Math.round(offset * basePeriod) * period / basePeriod);
+}
+
 function applyPostEffect(
   context: ReturnType<typeof get2dContext>,
   effect: PostEffect,
@@ -736,23 +759,27 @@ function applyPostEffect(
   const source = image.data.slice();
   const transformed = image.data.slice();
   const amount = numericParam(effect, 'amount', 0.22);
+  const scale = Number.isFinite(options.scale) && options.scale > 0 ? options.scale : 1;
 
   if (effect.type === 'grain') {
     for (let y = 0; y < height; y += 1) {
+      const grainY = Math.trunc((y + options.originY) / scale);
       for (let x = 0; x < width; x += 1) {
         const index = (y * width + x) * 4;
         if (transformed[index + 3] === 0) continue;
-        const noise = (hashNoise(x + options.originX, y + options.originY, effect.seed) - 0.5) * 255 * amount;
+        const noise = (hashNoise(Math.trunc((x + options.originX) / scale), grainY, effect.seed) - 0.5) * 255 * amount;
         transformed[index] = clampByte(transformed[index]! + noise);
         transformed[index + 1] = clampByte(transformed[index + 1]! + noise);
         transformed[index + 2] = clampByte(transformed[index + 2]! + noise);
       }
     }
   } else if (effect.type === 'scanlines') {
-    const period = Math.max(2, Math.round(numericParam(effect, 'period', 4)));
-    const lineOffset = Math.round(numericParam(effect, 'offset', 0) * period);
+    const basePeriod = Math.max(2, Math.round(numericParam(effect, 'period', 4)));
+    const lineWidth = Math.max(1, Math.round(scale));
+    const period = Math.max(2, Math.round(basePeriod * scale));
+    const lineOffset = scanlineOffset(numericParam(effect, 'offset', 0), basePeriod, scale);
     for (let y = 0; y < height; y += 1) {
-      if (modulo(y + options.originY - lineOffset, period) !== 0) continue;
+      if (modulo(y + options.originY - lineOffset, period) >= lineWidth) continue;
       for (let x = 0; x < width; x += 1) {
         const offset = (y * width + x) * 4;
         transformed[offset] = Math.round(transformed[offset]! * (1 - amount));
@@ -761,7 +788,12 @@ function applyPostEffect(
       }
     }
   } else if (effect.type === 'aberration') {
-    const shift = Math.max(1, Math.round(numericParam(effect, 'amount', 3)));
+    const requested = numericParam(effect, 'amount', 3);
+    const logicalShift = Math.max(1, Math.round(requested));
+    const shift = Math.max(1, Math.min(
+      Math.round(logicalShift * scale),
+      Math.max(Math.ceil(requested * scale), Math.round(scale)),
+    ));
     if (stringParam(effect, 'mode', 'linear') === 'radial') {
       // Lateral chromatic aberration, which is what glass and lenses actually do: a real optic
       // fans the channels out along the radius from the axis, and by an amount that grows with
@@ -794,9 +826,9 @@ function applyPostEffect(
     }
   } else if (effect.type === 'glitch') {
     for (let y = 0; y < height; y += 1) {
-      const globalY = y + options.originY;
+      const globalY = Math.trunc((y + options.originY) / scale);
       const shift = hashNoise(globalY, effect.seed, 17) > 0.78
-        ? Math.round((hashNoise(globalY, 9, effect.seed) - 0.5) * 30)
+        ? Math.round(Math.round((hashNoise(globalY, 9, effect.seed) - 0.5) * 30) * scale)
         : 0;
       for (let x = 0; x < width; x += 1) {
         const destination = (y * width + x) * 4;
@@ -856,7 +888,7 @@ function applyPostEffect(
       crisp: booleanParam(effect, 'crisp', true),
     });
   } else if (effect.type === 'halftone') {
-    const frequency = Math.max(3, Math.round(numericParam(effect, 'frequency', 8)));
+    const frequency = Math.max(3, Math.round(numericParam(effect, 'frequency', 8) * scale));
     for (let y = 0; y < height; y += 1) {
       for (let x = 0; x < width; x += 1) {
         const offset = (y * width + x) * 4;
@@ -1369,14 +1401,6 @@ function crystalCellHash(x: number, y: number, seed: number): number {
   return (value ^ (value >>> 16)) >>> 0;
 }
 
-function hashString(value: string): number {
-  let hash = 2166136261;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
-}
 
 function clampByte(value: number): number {
   return Math.min(255, Math.max(0, Math.round(value)));

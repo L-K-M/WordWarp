@@ -71,6 +71,18 @@ describe('createPaintStyle gradient geometry', () => {
     createPaintStyle(context, gradientPaint({ angle: 90 }), wide);
     expect(rounded(created[1]!)).toEqual([0, 100, 1000, 100]);
   });
+  it('spans a wide word\'s projection for a ramp as well as a gradient', () => {
+    const wide: Bounds = { x: 0, y: 0, width: 1000, height: 200 };
+    const { context, created } = stubContext();
+    const rampPaint: Paint = { kind: 'ramp', rampId: 'chrome', angle: 180, variant: 1 };
+    const rounded = (gradient: StubGradient) => gradient.args.map((value) => Math.round(value) || 0);
+    createPaintStyle(context, rampPaint, wide);
+    // Vertical ramp: the run covers exactly the height, matching a vertical linear gradient.
+    expect(rounded(created[0]!)).toEqual([500, 0, 500, 200]);
+
+    createPaintStyle(context, { ...rampPaint, angle: 90 }, wide);
+    expect(rounded(created[1]!)).toEqual([0, 100, 1000, 100]);
+  });
 });
 
 describe('createPaintStyle gradient sampling', () => {
@@ -130,6 +142,37 @@ describe('createPaintStyle gradient sampling', () => {
     const after = stops.find((stop) => stop.offset > 0.5 && stop.offset < 0.501);
     expect(before?.color).toBe(rgbaToCss(rgba(1, 0, 0)));
     expect(after?.color).toBe(rgbaToCss(rgba(0, 0, 1)));
+  });
+
+  it.each([1, 0.75])('keeps a final hard edge sharp at %s', (offset) => {
+    const { context, created } = stubContext();
+    const red = rgba(1, 0, 0);
+    const blue = rgba(0, 0, 1);
+    createPaintStyle(context, gradientPaint({
+      stops: [{ offset: 0, color: red }, { offset, color: red }, { offset, color: blue }],
+    }), bounds);
+
+    const stops = created[0]!.stops;
+    const before = stops.find((stop) => stop.offset > offset - 0.001 && stop.offset < offset);
+    expect(before?.color).toBe(rgbaToCss(red));
+    expect(stops.find((stop) => stop.offset === offset)?.color).toBe(rgbaToCss(blue));
+  });
+
+  it('keeps a final hard edge sharp on both halves of a reflected gradient', () => {
+    const { context, created } = stubContext();
+    const red = rgba(1, 0, 0);
+    const blue = rgba(0, 0, 1);
+    createPaintStyle(context, gradientPaint({
+      type: 'reflected',
+      stops: [{ offset: 0, color: red }, { offset: 0.75, color: red }, { offset: 0.75, color: blue }],
+    }), bounds);
+
+    const stops = created[0]!.stops;
+    const left = stops.find((stop) => stop.offset > 0.374 && stop.offset < 0.375);
+    const right = stops.find((stop) => stop.offset > 0.625 && stop.offset < 0.626);
+    expect(left?.color).toBe(rgbaToCss(red));
+    expect(right?.color).toBe(rgbaToCss(red));
+    expect(stops.find((stop) => stop.offset === 0.5)?.color).toBe(rgbaToCss(blue));
   });
 
   it('mirrors stop offsets into both halves of a reflected gradient', () => {

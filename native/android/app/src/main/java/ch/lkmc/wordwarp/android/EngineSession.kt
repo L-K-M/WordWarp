@@ -54,6 +54,7 @@ internal class EngineSession(private val context: Context, private var resumed: 
     var height by mutableIntStateOf(0); private set
     var fatalError by mutableStateOf<String?>(null); private set
     var notice by mutableStateOf<String?>(null)
+    var recoveries by mutableStateOf(emptyList<File>()); private set
     var exporting by mutableStateOf(false); private set
     var exportProgress by mutableDoubleStateOf(0.0); private set
     var generation by mutableIntStateOf(0); private set
@@ -298,9 +299,13 @@ internal class EngineSession(private val context: Context, private var resumed: 
                     val id = event.optString("id").takeIf { it.isNotEmpty() }
                     if (id == null || id == exportId) finishExport()
                     if (id == restoreId || (id == null && restoreId != null)) {
+                        val reason = event.optString("message", context.getString(R.string.invalid_bridge))
+                        // `startup` is still true only for the document the last session left.
+                        val fromLastSession = startup
                         restoreId = null; restoreCallback = null; ready = true; startup = false
                         val failure = restoreFailure; restoreFailure = null
-                        failure?.invoke(event.optString("message", context.getString(R.string.invalid_bridge)))
+                        failure?.invoke(reason)
+                        if (fromLastSession) keepRefusedSnapshot(reason)
                     }
                     if (id != null) documentCallbacks.remove(id)
                     pendingFields.clear(); pendingTexts.clear(); inspector = latestInspector; text = acknowledgedText
@@ -377,11 +382,15 @@ internal class EngineSession(private val context: Context, private var resumed: 
     private fun restoreSaved() {
         val loadGeneration = generation
         storage.execute {
+            val previous = context.filesDir.listFiles().orEmpty().filter {
+                it.name.startsWith("document-v1-refused") && it.extension == "json"
+            }.sortedByDescending { it.lastModified() }
             val saved = try {
                 if (snapshot.baseFile.exists() || File(snapshot.baseFile.path + ".bak").exists()) snapshot.openRead().use { JSONObject(readBounded(it, MAX_DOCUMENT).toString(Charsets.UTF_8)) } else null
             } catch (_: Exception) { handler.post { if (!disposed) notice = context.getString(R.string.restore_failed) }; null }
             handler.post {
                 if (!disposed && loadGeneration == generation) {
+                    recoveries = previous
                     if (saved != null) {
                         recoveredBaseline = saved.optString("baseline").takeUnless { saved.isNull("baseline") || it.isEmpty() }
                         if (resumed == null && !saved.isNull("selectedId")) resumed = JSONObject().put("selectedId", saved.getString("selectedId"))
@@ -406,6 +415,25 @@ internal class EngineSession(private val context: Context, private var resumed: 
         if (!draft.isNull("text")) updateText(draft.getString("text"))
         draft.optJSONObject("fields")?.let { fields -> fields.keys().forEach { key -> setField(key, fields.get(key)) } }
         completeStartupOperation()
+    }
+    // Queue the copy ahead of later saves. Keep the wrapper for recovery and
+    // extract its document only when the user chooses to save it elsewhere.
+    private fun keepRefusedSnapshot(reason: String) {
+        storage.execute {
+            val target = File(context.filesDir, "document-v1-refused-" + UUID.randomUUID() + ".json")
+            val kept = try {
+                val bytes = snapshot.openRead().use { readBounded(it, MAX_DOCUMENT) }
+                target.writeBytes(bytes)
+                true
+            } catch (_: Exception) { false }
+            handler.post {
+                if (!disposed) {
+                    if (kept) recoveries = listOf(target) + recoveries
+                    notice = reason + if (kept) " Use the Document menu to save a recovery copy for the web editor."
+                        else " Could not keep the recovery file."
+                }
+            }
+        }
     }
     private fun finishExport() { exporting = false; exportId = null; exportCallback = null; handler.removeCallbacks(exportTimeout) }
     private fun fail(message: String) { fatalError = message; ready = false; bridgeReady = false; pendingFields.clear(); pendingTexts.clear(); finishExport(); handler.removeCallbacks(startupTimeout) }

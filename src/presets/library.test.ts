@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import { createDefaultDocument } from '../model/defaults';
 import { documentSchema } from '../model/schema';
-import type { Gradient } from '../model/types';
+import type { Gradient, TextElement } from '../model/types';
 import { applyPresetToElement, BUILT_IN_PRESETS } from './library';
+import { encodeShareFragment } from '../share/url';
 import { OFFICE_RAMPS, officeRampColors } from './office-ramps';
 import { PRESET_CATEGORY_TABS } from './types';
 
@@ -15,7 +16,7 @@ function gradientFillPaint(presetId: string): Gradient | undefined {
 }
 
 /** Bump deliberately when a style is added or removed, so neither happens by accident. */
-const PRESET_COUNT = 125;
+const PRESET_COUNT = 132;
 
 describe('preset library', () => {
   it('ships every named style across the core and themed categories', () => {
@@ -32,6 +33,16 @@ describe('preset library', () => {
     );
   });
 
+  it('includes the later invitation, retro and period looks', () => {
+    const ids = BUILT_IN_PRESETS.map((preset) => preset.id);
+    for (const id of [
+      'champagne-hologram', 'velvet-rope', 'dial-up-portal', 'maximum-presentation',
+      'cd-rom-deluxe', 'mall-fountain', 'printer-jam',
+    ]) {
+      expect(ids, id).toContain(id);
+    }
+  });
+
   it('offers every non-user category a tab in the picker', () => {
     const tabbed = new Set(PRESET_CATEGORY_TABS.map((tab) => tab.id));
     for (const preset of BUILT_IN_PRESETS) expect(tabbed.has(preset.category), preset.category).toBe(true);
@@ -39,6 +50,26 @@ describe('preset library', () => {
     // with no tab selected -- which the per-category check above cannot see, since 'all' is not a
     // category any preset carries.
     expect(PRESET_CATEGORY_TABS[0]?.id).toBe('all');
+  });
+
+  it('gives preset texture effects stable seeds and keeps share links short', () => {
+    for (const preset of BUILT_IN_PRESETS) {
+      const first = createDefaultDocument({ now: '2020-01-01T00:00:00.000Z' });
+      const second = createDefaultDocument({ now: '2020-01-01T00:00:00.000Z' });
+      applyPresetToElement(first.elements[0] as TextElement, preset);
+      applyPresetToElement(second.elements[0] as TextElement, preset);
+      const seeds = (document: ReturnType<typeof createDefaultDocument>) => document.elements[0]!.effects
+        .filter((effect) => effect.kind === 'textureOverlay')
+        .map((effect) => effect.seed);
+      const firstSeeds = seeds(first);
+      expect(firstSeeds, preset.id).toEqual(seeds(second));
+      for (const seed of firstSeeds) {
+        expect(Number.isInteger(seed), preset.id).toBe(true);
+        expect(seed, preset.id).toBeGreaterThan(0);
+        expect(seed, preset.id).toBeLessThanOrEqual(1_000_000);
+      }
+      expect(encodeShareFragment(first).length, preset.id).toBeLessThan(4000);
+    }
   });
 
   it('builds Cross-Polar Crystal from interference colour and mineral cells', () => {

@@ -94,7 +94,7 @@ test.describe('render quality', () => {
 
   test('bevel shading does not staircase down a stroke', async ({ page }) => {
     await page.getByLabel('Content').fill('WWW');
-    await page.getByRole('button', { name: 'Bubble Inflate' }).click();
+    await page.locator('.preset-card', { hasText: 'Bubble Inflate' }).click();
 
     const image = await exportAt(page, '2');
 
@@ -127,7 +127,7 @@ test.describe('render quality', () => {
 
   test('Cross-Polar Crystal prints internal mineral boundaries', async ({ page }) => {
     await page.getByLabel('Content').fill('CRYSTAL');
-    await page.getByRole('button', { name: 'Cross-Polar Crystal' }).click();
+    await page.locator('.preset-card', { hasText: 'Cross-Polar Crystal' }).click();
 
     const image = await exportAt(page, '2');
     const radius = 5;
@@ -160,7 +160,7 @@ test.describe('render quality', () => {
 
   test('Satin Stitch Sampler retains individual thread ridges', async ({ page }) => {
     await page.getByLabel('Content').fill('THREAD');
-    await page.getByRole('button', { name: 'Satin Stitch Sampler' }).click();
+    await page.locator('.preset-card', { hasText: 'Satin Stitch Sampler' }).click();
 
     const image = await exportAt(page, '1');
     const alpha = (x: number, y: number) => Number(image.data[(y * image.width + x) * 4 + 3]);
@@ -198,7 +198,7 @@ test.describe('render quality', () => {
 
   test('Topographic Taffy keeps its elevation bands distinct', async ({ page }) => {
     await page.getByLabel('Content').fill('TERRAIN');
-    await page.getByRole('button', { name: 'Topographic Taffy' }).click();
+    await page.locator('.preset-card', { hasText: 'Topographic Taffy' }).click();
 
     const image = await exportAt(page, '2');
     const bandColours = [
@@ -235,7 +235,7 @@ test.describe('render quality', () => {
 
   test('transparent export keeps shadows free of grey fringing', async ({ page }) => {
     await page.getByLabel('Content').fill('ALPHA');
-    await page.getByRole('button', { name: 'Deep Extrude' }).click();
+    await page.locator('.preset-card', { hasText: 'Deep Extrude' }).click();
 
     const image = await exportAt(page, '2');
 

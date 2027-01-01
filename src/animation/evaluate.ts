@@ -81,7 +81,10 @@ function applyTrack(element: AnimatedElement, source: AnimatedElement, track: An
     // there is nothing here to bend -- the track stays a no-op rather than an error, so a preset
     // carrying one can still be applied to a stamp for the rest of its stack.
     if (element.type !== 'text' || source.type !== 'text') return;
-    element.warp.adj[1] = phase;
+    // A paused preview evaluates at zero. Keep the authored phase, including
+    // the upper endpoint of 1, and wrap only when the sweep passes it.
+    const swept = source.warp.adj[1] + phase;
+    element.warp.adj[1] = swept > 1 ? swept - 1 : swept;
     element.warp.bend = clamp(source.warp.bend + cycle * amount, -2, 2);
   } else if (track.kind === 'neonFlicker') {
     const noise = loopingNoise(track.seed, phase);
@@ -91,7 +94,9 @@ function applyTrack(element: AnimatedElement, source: AnimatedElement, track: An
   } else if (track.kind === 'specularSweep') {
     for (const effect of element.effects) {
       if (effect.kind !== 'fill') continue;
-      if (effect.paint.kind === 'matcap') effect.paint.rotation = phase * 360;
+      if (effect.paint.kind === 'matcap') {
+        effect.paint.rotation = modulo(effect.paint.rotation + phase * 360, 360);
+      }
       if (effect.paint.kind === 'ramp') effect.paint.angle += phase * 360;
     }
   } else if (track.kind === 'hueCycle') {
@@ -103,7 +108,10 @@ function applyTrack(element: AnimatedElement, source: AnimatedElement, track: An
       if ('paint' in effect && effect.paint.kind === 'gradient') scrollGradient(effect.paint.gradient, phase);
     }
   } else if (track.kind === 'scanlineRoll') {
-    forEachPost(element, 'scanlines', (effect) => { effect.params.offset = phase; });
+    forEachPost(element, 'scanlines', (effect) => {
+      const baseOffset = typeof effect.params.offset === 'number' ? effect.params.offset : 0;
+      effect.params.offset = baseOffset + phase;
+    });
   } else if (track.kind === 'vhsJitter') {
     element.transform.x = source.transform.x + loopingNoise(track.seed, phase) * numberParam(track, 'distance', 5);
     forEachPost(element, 'aberration', (effect) => { effect.params.amount = 2 + Math.abs(cycle) * 4; });

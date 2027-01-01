@@ -51,6 +51,8 @@ final class StudioModel: NSObject, ObservableObject, WKNavigationDelegate {
     private var pendingOpenURL: URL?
     private var exportRequest: (id: String, destination: URL, format: String)?
     private var loadTimeout: DispatchWorkItem?
+    /** True from launch until the canvas has taken, or refused, the document saved by the last session. */
+    private var launchRestorePending = false
     private var exportTimeout: DispatchWorkItem?
     private let snapshotURL: URL
     private let selfTestPath: String?
@@ -111,6 +113,7 @@ final class StudioModel: NSObject, ObservableObject, WKNavigationDelegate {
            data.count <= 20_000_000,
            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             lastSnapshot = object
+            launchRestorePending = true
             if let path = object["fileURL"] as? String {
                 currentDocumentURL = URL(fileURLWithPath: path)
                 if let original = try? Data(contentsOf: currentDocumentURL!),
@@ -237,12 +240,14 @@ final class StudioModel: NSObject, ObservableObject, WKNavigationDelegate {
                 changeText("Native WordWarp")
             } else if let pending = pendingOpenURL {
                 pendingOpenURL = nil
+                launchRestorePending = false
                 readDocument(pending)
             } else if let document = saved?["document"] as? [String: Any] {
                 send(["type": "restore", "document": document, "presetId": saved?["presetId"] ?? NSNull()])
             } else {
                 savedDocumentData = canonicalDocument()
                 isDirty = false
+                launchRestorePending = false
             }
         case "state":
             applyState(event["state"] as? [String: Any], persist: true)
@@ -254,6 +259,7 @@ final class StudioModel: NSObject, ObservableObject, WKNavigationDelegate {
             receiveDocument(event)
         case "restored":
             errorMessage = nil
+            launchRestorePending = false
             if let id = event["id"] as? String, pendingRestores.keys.contains(id) {
                 currentDocumentURL = pendingRestores.removeValue(forKey: id) ?? nil
                 if let url = currentDocumentURL { lastSnapshot?["fileURL"] = url.path }
@@ -291,9 +297,14 @@ final class StudioModel: NSObject, ObservableObject, WKNavigationDelegate {
                 else if pendingRestores.keys.contains(id) { pendingRestores.removeValue(forKey: id) }
                 else if id != exportRequest?.id { return }
             }
+            var message = event["message"] as? String ?? "The canvas could not complete that action."
+            if launchRestorePending {
+                launchRestorePending = false
+                message += keepRefusedSnapshot()
+            }
             pendingFields.removeAll()
             fieldOverrides.removeAll()
-            reportError(event["message"] as? String ?? "The canvas could not complete that action.")
+            reportError(message)
         default: break
         }
     }
@@ -423,6 +434,30 @@ final class StudioModel: NSObject, ObservableObject, WKNavigationDelegate {
             }
         } catch {
             reportError("The image could not be saved: \(error.localizedDescription)")
+        }
+    }
+
+    // Retain the full snapshot even if extracting its document fails.
+    private func keepRefusedSnapshot() -> String {
+        guard FileManager.default.fileExists(atPath: snapshotURL.path) else { return "" }
+        let stem = snapshotURL.deletingPathExtension().lastPathComponent
+        let refused = snapshotURL.deletingLastPathComponent()
+            .appendingPathComponent("\(stem)-refused-\(UUID().uuidString).json")
+        do {
+            try FileManager.default.moveItem(at: snapshotURL, to: refused)
+        } catch {
+            return "\nCould not move the recovery file. \(error.localizedDescription)"
+        }
+        let kept = "\nYour unsaved document was kept as \((refused.path as NSString).abbreviatingWithTildeInPath)."
+        do {
+            let data = try Data(contentsOf: refused)
+            guard let snapshot = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let project = snapshot["document"] as? [String: Any] else { return kept }
+            let url = refused.deletingPathExtension().appendingPathExtension("wordwarp")
+            try JSONSerialization.data(withJSONObject: project).write(to: url, options: .withoutOverwriting)
+            return kept + "\nTry opening \((url.path as NSString).abbreviatingWithTildeInPath) in the web editor."
+        } catch {
+            return kept + "\nCould not extract the project. \(error.localizedDescription)"
         }
     }
 

@@ -10,6 +10,9 @@ const scope = self as unknown as WorkerScope;
 
 scope.onmessage = (event) => {
   const request = event.data;
+  // An error before this ready message means the script never loaded, so the page can safely
+  // retry with the main-thread renderer.
+  scope.postMessage({ type: 'export-ready', id: request.id });
   void renderPngOnSurface(request.document, request.scale, () => new OffscreenCanvas(1, 1))
     .then((result) => {
       const bytes = new Uint8Array(result.bytes).buffer;

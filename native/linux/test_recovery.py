@@ -11,7 +11,9 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from wordwarp import ENTRY, Studio, fingerprint
+from wordwarp import ENTRY, Studio, fingerprint, read_document
+
+REFUSED = "The document has 300 layers. This app supports up to 256 layers in a document."
 
 
 DOCUMENT = {"name": "Two layers", "elements": [
@@ -37,6 +39,7 @@ class Host:
     resume_recovery = Studio.resume_recovery
     reload_canvas = Studio.reload_canvas
     set_field = Studio.set_field
+    keep_refused_recovery = Studio.keep_refused_recovery
     persist = Studio.persist
     restore = Studio.restore
     discard_and_close = Studio.discard_and_close
@@ -65,12 +68,47 @@ class Host:
     def dispatch(self, command_type, **properties):
         self.commands.append({"type": command_type, **properties})
 
-    def event(self, kind, **properties):
+    def send(self, kind, **properties):
+        """An event from the canvas that may be an error."""
         message = Mock()
         message.to_json.return_value = json.dumps({"type": kind, **properties})
         self.receive(None, message)
+
+    def event(self, kind, **properties):
+        self.show_error.reset_mock()
+        self.send(kind, **properties)
         if self.show_error.called:
             raise AssertionError(self.show_error.call_args)
+
+    def refused(self):
+        """The message the editor showed for the canvas event sent last."""
+        return self.show_error.call_args.args[0]
+
+
+class CaptureTests(unittest.TestCase):
+    @patch("wordwarp.Gtk")
+    def test_empty_snapshot_waits_at_motion_stage_before_saving(self, gtk):
+        host = Mock(test_error=None, ready=True, rendered=1, test_stage=10)
+        host.capture_test_view = lambda name: Studio.capture_test_view(host, name)
+        host.view = {"duration": .5}
+        host.state = {"revision": 1, "document": {"elements": [{"animations": [{"id": "a"}]}]}}
+        host.cards = {"a": (None, None, Mock(get_visible=Mock(return_value=False)))}
+        node = object()
+        gtk.Snapshot.new.return_value.to_node.side_effect = [None, node]
+        render = host.get_renderer.return_value.render_texture
+
+        with tempfile.TemporaryDirectory() as directory, patch("wordwarp.time.monotonic", return_value=1):
+            host.test_started = 0
+            host.test_path = Path(directory) / "studio.png"
+            self.assertTrue(Studio.self_test(host))
+            self.assertEqual(host.test_stage, 10)
+            render.assert_not_called()
+            host.save_to.assert_not_called()
+
+            self.assertTrue(Studio.self_test(host))
+            self.assertEqual(host.test_stage, 11)
+            render.assert_called_once_with(node, None)
+            host.save_to.assert_called_once_with(Path(str(host.test_path) + ".wordwarp"))
 
 
 class RecoveryTests(unittest.TestCase):
@@ -176,6 +214,62 @@ class RecoveryTests(unittest.TestCase):
         self.host.event("state", state=state())
         self.assertFalse(any(command["type"] == "setField" for command in self.host.commands))
         self.assertEqual(self.host.pending_fields, {})
+
+    def start_with_snapshot(self, older_refused=None):
+        """A start whose recovered document the canvas then refuses."""
+        self.host.snapshot_path.write_text(json.dumps({"document": deepcopy(DOCUMENT), "baseline": fingerprint(DOCUMENT),
+                                                       "path": None, "selectedElementId": "first", "drafts": {}}))
+        original = self.host.snapshot_path.read_bytes()
+        refused = self.host.snapshot_path.with_name(self.host.snapshot_path.stem + "-refused.json")
+        if older_refused is not None:
+            refused.write_text(older_refused)
+        # What __init__ does before the canvas is up.
+        self.host.recovery = read_document(self.host.snapshot_path)
+        self.host.event("ready", version=2, state=state())
+        return original, refused, self.host.commands[-1]["id"]
+
+    def test_refused_recovery_is_kept_beside_the_new_snapshot(self):
+        original, refused, restore_id = self.start_with_snapshot(older_refused="an older refused document")
+        self.host.send("error", id=restore_id, message=REFUSED)
+        # Nothing is left to restore, and the snapshot cannot be written over any more: it moved.
+        self.assertIsNone(self.host.pending_recovery)
+        self.assertFalse(self.host.snapshot_path.exists())
+        self.assertEqual(refused.read_text(), "an older refused document")
+        refused, = refused.parent.glob(refused.stem + "-*.json")
+        self.assertEqual(refused.read_bytes(), original)
+        self.assertEqual(read_document(refused.with_suffix(".wordwarp")), DOCUMENT)
+        message = self.host.refused()
+        self.assertTrue(message.startswith(REFUSED))
+        self.assertIn("It was kept as " + str(refused) + ".", message)
+        # The first edit saves the new document without touching the kept one.
+        changed = deepcopy(DOCUMENT)
+        changed["name"] = "Started over"
+        self.host.event("state", state=state("first", changed))
+        self.host.persist()
+        self.assertEqual(json.loads(self.host.snapshot_path.read_text())["document"], changed)
+        self.assertEqual(refused.read_bytes(), original)
+
+    def test_refused_recovery_after_a_timed_out_start_is_kept_too(self):
+        original, refused, restore_id = self.start_with_snapshot()
+        # The 30 second limit of the restore command passes without an answer.
+        with patch("wordwarp.GLib.timeout_add_seconds", return_value=1) as timeouts:
+            Studio.operation_timeout(self.host, restore_id)
+        self.assertFalse(timeouts.call_args.args[1]())
+        self.assertIsNone(self.host.pending_recovery)
+        self.assertFalse(self.host.snapshot_path.exists())
+        self.assertEqual(refused.read_bytes(), original)
+        self.assertIn("It was kept as " + str(refused) + ".", self.host.refused())
+
+    def test_a_refused_file_is_not_the_recovery(self):
+        self.host.event("ready", version=2, state=state())
+        self.host.snapshot_path.write_text(json.dumps({"document": deepcopy(DOCUMENT)}))
+        self.host.restore(DOCUMENT, Path("/documents/too-many.wordwarp"))
+        restore_id = self.host.commands[-1]["id"]
+        self.host.send("error", id=restore_id, message=REFUSED)
+        # A file the user picked is still where it was. Only a recovery snapshot would be lost,
+        # so only a recovery snapshot is kept.
+        self.assertEqual(self.host.refused(), REFUSED)
+        self.assertFalse(self.host.snapshot_path.with_name(self.host.snapshot_path.stem + "-refused.json").exists())
 
     def test_discard_close_removes_only_recovery_and_cancels_timer(self):
         self.start_recovery()

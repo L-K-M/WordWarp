@@ -99,10 +99,23 @@ export function missingBundledFonts(document: WordWarpDocument): string[] {
   return [...missing];
 }
 
+/** Actionable export failure for a document whose bundled faces are still unavailable. */
+export function missingBundledFontMessage(document: WordWarpDocument): string | null {
+  const missing = missingBundledFonts(document);
+  if (missing.length === 0) return null;
+  const alternative = missing.length === 1 ? 'another font' : 'different fonts';
+  return `Export stopped because ${joinFontNames(missing)} could not load. Reload the page and try again, or choose ${alternative}.`;
+}
+
+export function joinFontNames(families: readonly string[]): string {
+  if (families.length <= 1) return families[0] ?? '';
+  return `${families.slice(0, -1).join(', ')} and ${families.at(-1)}`;
+}
+
 /**
  * Register and load a bundled font face. System fonts and unknown families resolve immediately --
- * the renderer matches those itself. A failed load resolves `false` rather than rejecting, so a
- * missing font file degrades to a fallback face instead of failing an export.
+ * the renderer matches those itself. A failed load resolves `false` rather than rejecting, so callers
+ * can retry it later and exports can reject the document instead of silently using fallback glyphs.
  */
 export function ensureFontLoaded(family: string): Promise<boolean> {
   const entry = getFontCatalogEntry(family);

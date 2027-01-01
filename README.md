@@ -131,9 +131,9 @@ schema version. Only bump those storage versions when their schemas change, with
 See [`CICD.md`](./CICD.md) for workflow details and repository settings.
 
 GIF transparency is one-bit and uses ordered dithering. APNG is the recommended animated format for
-soft glows and shadows. Native system fonts use the browser raster path; exact outline-backed
-`keepUpright` warping requires an imported TTF/OTF font. Large exports that require tiling reject
-reflection effects rather than risk clipped or misaligned pixels.
+soft glows and shadows. Text is drawn with the browser's text engine and warped as pixels,
+whatever the font; there is no outline pipeline and no font import. Large exports that require
+tiling reject reflection effects rather than risk clipped or misaligned pixels.
 
 ## License
 

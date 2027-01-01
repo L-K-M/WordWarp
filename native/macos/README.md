@@ -91,7 +91,9 @@ to add text; Cmd-0 to fit; Shift-Cmd-E to export.
 ## Local data and security
 
 The current document saves atomically to
-`~/Library/Application Support/WordWarp/native-document.json`. The shared engine
+`~/Library/Application Support/WordWarp/native-document.json`. If the canvas refuses that
+document at the next start, it is kept as `native-document-refused-<id>.json` beside the new
+snapshot and the status bar says so. The shared engine
 validates and migrates a recovered or opened document. `.wordwarp` files are plain
 schema-versioned JSON; explicit saves request a validated snapshot after preceding
 edits, so typing immediately before Cmd-S is included.
@@ -114,3 +116,5 @@ native navigation. [Acorn tools and inspector](https://flyingmeat.com/acorn/docs
 
 Affinity's layer visibility, locking and effect operations informed row controls,
 context menus and stack ordering. [Affinity Layers panel](https://affinity.help/designer2/English.lproj/pages/Panels/layersPanel.html).
+
+A refused recovery keeps its own snapshot. Use the adjacent `.wordwarp` file to try the project in the web editor.

@@ -412,14 +412,17 @@ class Studio(Adw.ApplicationWindow):
                     self.write_export(event, *pending)
             elif kind == "error":
                 request_id = event.get("id")
+                message = event["message"]
                 if self.pending_restores.pop(request_id, None):
+                    if self.pending_recovery:
+                        message = self.keep_refused_recovery(message)
                     self.pending_recovery = None
                 self.pending_documents.pop(request_id, None)
                 if self.pending_exports.pop(request_id, None):
                     self.exporting = False
                 self.pending_fields.clear()
                 self.sync_fields()
-                self.show_error(event["message"])
+                self.show_error(message)
         except (KeyError, TypeError, ValueError, OSError, GLib.Error) as error:
             self.show_error(str(error))
 
@@ -482,6 +485,8 @@ class Studio(Adw.ApplicationWindow):
     def show_error(self, text):
         self.status.add_css_class("error-status")
         self.status.set_text(text[:1000])
+        # The status line ellipsizes; a long message, such as where a kept document is, stays readable here.
+        self.status.set_tooltip_text(text[:1000])
         self.export_button.set_sensitive(self.ready and not self.exporting)
         if self.test_path:
             self.test_error = text
@@ -817,6 +822,26 @@ class Studio(Adw.ApplicationWindow):
         dialog.set_content(content)
         dialog.present()
 
+    def keep_refused_recovery(self, message):
+        """Keep drafts and metadata intact and offer the underlying project for the web editor."""
+        if not self.snapshot_path.exists():
+            return message
+        refused = self.snapshot_path.with_name(self.snapshot_path.stem + "-refused.json")
+        if refused.exists() or refused.with_suffix(".wordwarp").exists():
+            refused = refused.with_name(f"{refused.stem}-{uuid.uuid4()}.json")
+        try:
+            os.replace(self.snapshot_path, refused)
+        except OSError as error:
+            return message + "\nCould not move the recovery file. " + str(error)
+        message += "\n\nYour unsaved document was not opened. It was kept as " + str(refused) + "."
+        project = refused.with_suffix(".wordwarp")
+        try:
+            document = read_document(refused)["document"]
+            atomic_write(project, json.dumps(document, ensure_ascii=False, allow_nan=False).encode())
+        except (OSError, ValueError, KeyError) as error:
+            return message + "\nCould not extract the project. " + str(error)
+        return message + "\nTry opening " + str(project) + " in the web editor."
+
     def persist(self):
         self.recovery_timer = 0
         if (self.allow_close or not self.state.get("document") or self.pending_restores
@@ -844,12 +869,15 @@ class Studio(Adw.ApplicationWindow):
     def operation_timeout(self, ident):
         def expired():
             if ident in self.pending_restores or ident in self.pending_documents or ident in self.pending_exports:
+                message = "The operation did not finish. Please try again."
                 if self.pending_restores.pop(ident, None):
+                    if self.pending_recovery:
+                        message = self.keep_refused_recovery(message)
                     self.pending_recovery = None
                 self.pending_documents.pop(ident, None)
                 self.pending_exports.pop(ident, None)
                 self.exporting = False
-                self.show_error("The operation did not finish. Please try again.")
+                self.show_error(message)
             return False
         GLib.timeout_add_seconds(120 if ident in self.pending_exports else 30, expired)
 
@@ -1016,9 +1044,15 @@ class Studio(Adw.ApplicationWindow):
         paintable = Gtk.WidgetPaintable.new(self)
         snapshot = Gtk.Snapshot.new()
         paintable.snapshot(snapshot, self.get_width(), self.get_height())
-        texture = self.get_renderer().render_texture(snapshot.to_node(), None)
+        node = snapshot.to_node()
+        if node is None:
+            # WebKit may have acknowledged the revision before GTK paints its first frame.
+            # Let the next self-test tick retry under the existing overall timeout.
+            return False
+        texture = self.get_renderer().render_texture(node, None)
         if not texture.save_to_png(str(self.test_path) + "-" + name + ".png"):
             raise AssertionError("Could not save native UI evidence")
+        return True
 
     def self_test(self):
         try:
@@ -1067,7 +1101,8 @@ class Studio(Adw.ApplicationWindow):
                 assert not body.get_visible(), "New effect should be collapsed"
                 assert header.get_height() > 0, "Header must be laid out"
                 assert frame.get_height() <= header.get_height() + header.get_margin_top() + header.get_margin_bottom() + 4, "Collapsed card reserves body space"
-                self.capture_test_view("effects-collapsed")
+                if not self.capture_test_view("effects-collapsed"):
+                    return True
                 disclosure.emit("clicked")
                 assert body.get_visible()
                 header.get_first_child().set_active(False)
@@ -1076,7 +1111,8 @@ class Studio(Adw.ApplicationWindow):
                     return True
                 _frame, header, body, _disclosure = self.cards[self.test_effect]
                 assert body.get_visible(), "Enabling must not change disclosure"
-                self.capture_test_view("effects-expanded")
+                if not self.capture_test_view("effects-expanded"):
+                    return True
                 header.get_first_child().set_active(True)
                 self.dispatch("animation", action="add", kind="pulse")
             elif stage == 9:
@@ -1091,7 +1127,8 @@ class Studio(Adw.ApplicationWindow):
                     return True
                 track = self.state["document"]["elements"][0]["animations"][0]
                 assert not self.cards[track["id"]][2].get_visible()
-                self.capture_test_view("motion-collapsed")
+                if not self.capture_test_view("motion-collapsed"):
+                    return True
                 self.test_snapshot = deepcopy(self.state["document"])
                 self.save_to(Path(str(self.test_path) + ".wordwarp"))
             elif stage == 11:

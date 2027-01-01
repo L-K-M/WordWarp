@@ -3,6 +3,7 @@ declare module 'alea' {
 }
 
 declare module 'upng-js' {
+  export const crc: { crc(data: Uint8Array, offset: number, length: number): number };
   export function encode(
     buffers: ArrayBuffer[],
     width: number,

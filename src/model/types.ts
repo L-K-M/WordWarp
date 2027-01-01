@@ -161,6 +161,12 @@ export interface LongShadowEffect extends EffectBase {
 
 export interface TextureOverlayEffect extends EffectBase {
   kind: 'textureOverlay';
+  /**
+   * Optional deterministic pattern seed. Older documents omit it and keep deriving the seed from
+   * the effect id, so their pixels do not change; presets set a fixed value so applying the same
+   * look twice produces the same texture.
+   */
+  seed?: number;
   source:
     | { type: 'asset'; assetId: string }
     | {

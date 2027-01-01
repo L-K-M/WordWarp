@@ -4,7 +4,8 @@
 > type. Compose elements on a canvas, export a genuinely transparent PNG — shadows and glows
 > included — plus animated APNG/GIF.
 
-**Status:** v1 implemented through the five-PR roadmap; this document remains the architecture reference.
+**Status:** The package version is 0.1.0. No GitHub releases have been published. This document
+describes the design. [What is implemented](#what-is-implemented) lists differences in the current app.
 **Repo:** `L-K-M/WordWarp` · **Branch:** `main`
 
 > **Naming note.** The brief calls the tool "WordWrap"; the repository is `WordWarp`. This document
@@ -14,8 +15,44 @@
 
 ---
 
+## What is implemented
+
+WordWarp 0.1.0 is a client-only PWA, and the same canvas runs inside native macOS, Android and
+Ubuntu editors (see [Native editors](#native-editors-september-2026)). The sections that follow
+are the design it was built against. Where they describe more than the code holds, the code is
+what ships:
+
+- **Rendering** is a Canvas2D renderer on the CPU (`src/render/fallback2d`), copied to the screen
+  through WebGL2 (`src/render/gl/presenter.ts`). There is no field-based shader graph, no
+  render-graph cache and no raster worker.
+- **Text** is measured and drawn with the browser's text APIs. HarfBuzz, opentype.js and font
+  import are not in the code. The catalog holds twelve bundled display fonts, the interface font
+  and some system fonts.
+- **Warps** deform the rasterized text or stamp as a bitmap: 41 preset envelopes, perspective,
+  mesh and path. `keepUpright` has no effect.
+- **Geometry** works from distance fields computed on the CPU. Clipper2 is not used.
+- **Stack**: React 19, Zustand 5 with Immer, Zod 4, Vite 8 (Rolldown), Tailwind v4 beside a
+  hand-written stylesheet, UPNG.js, gifenc, fast-png and idb. Radix and react-colorful are not
+  in the code.
+- **Persistence** saves several projects to IndexedDB, lists them for opening, renaming,
+  duplicating and deleting, and autosaves the active project. There is no thumbnail store.
+  A `.wordwarp` file is plain JSON with no zip container. It can be downloaded or opened, and
+  opening gives it a new identity and rejects files over 5 MB.
+- **Sharing** puts the deflated document in the URL fragment, up to 8,000 characters.
+- **Export** renders a PNG in a worker, with a main-thread fallback. APNG and GIF render and encode
+  in an animation worker, with a main-thread fallback. Animated exports report rendering and
+  encoding progress and can be cancelled. Copy PNG writes the rendered image to the clipboard
+  where ClipboardItem and `navigator.clipboard.write` are available. One canvas may hold up to
+  16,384 pixels a side and 64 megapixels. Beyond 4,096 pixels a side or 16.7 megapixels the image
+  is tiled, and a reflection effect is refused there. The file is downloaded through a link. There
+  is no save-file picker.
+- **Animation** is 14 procedural track kinds, evaluated on the CPU. There is no staggering by
+  character.
+- **Testing** covers Chromium and WebKit, not Firefox. The interface is English only.
+
 ## Table of contents
 
+- [What is implemented](#what-is-implemented)
 1. [Vision and positioning](#1-vision-and-positioning)
 2. [Competitive research](#2-competitive-research)
 3. [Design principles](#3-design-principles)
@@ -219,6 +256,8 @@ palette and the effect stack that reproduces it.
 | M6 | **Gunmetal** | `#2b2d33 #3f434c #5a5f6b #8a909c #c3c8d2` | Dark ramp → chisel bevel → thin `#0b0c0e` stroke → tight drop shadow |
 | M7 | **Rose Gold** | `#f7d4c4 #e8a08d #d97f68 #b85c47 #7d3423` | Ramp → smooth bevel → warm inner glow → soft shadow |
 | M8 | **Holographic Foil** | Iridescent hue sweep over normal: `#ff6ec7 #6ec7ff #6effb8 #fff36e` | Iridescence shader (hue = f(normal·view)) → gloss contour → white rim stroke |
+| M9 | **Champagne Hologram** | Warm gold/pearl sweep `#fffdf2 #f6e1a6 #d2aa5e #fff9e8` | Angular foil gradient → inner bevel → white-gold inner glow → satin → dark gold keyline → grain with sparkle track. *Animated: sparkle.* |
+| M10 | **Velvet Rope** | Burgundy satin `#8a1c38 #b22447 #5e0f24 #2f0712` + gold `#d9aa55` | Satin sheen → gold-highlighted inner bevel → engraved inner shadow → grain → gold keyline |
 
 ### 4.2 Synthwave / outrun
 
@@ -230,6 +269,7 @@ palette and the effect stack that reproduces it.
 | S4 | **Chrome & Magenta** | Original `chrome-ii` body + `#ff0090` glow | Chrome ramp fill → italic skew 12° → magenta outer glow → cyan drop shadow at 180° |
 | S5 | **Laser Beam** | `#39ff14 #00ffff #ffffff` | Thin stroke only → intense bloom → scanline post → chromatic aberration 2px |
 | S6 | **VHS Tracking** | `#ff0000 #00ffff #ffffff #1a1a1a` | Flat fill → RGB split ±3px → horizontal jitter bands → noise → soft vertical blur |
+| S7 | **Dial-Up Portal** | `#07202e #0b6a8a #c9f7ff #0d3950 #d7fbff` + `#24d6ff`/`#ff3fd0` | Banded cyan chrome → magenta and cyan glows → inner bevel → dark keyline → scanlines with rolling offset track. *Animated: scanline roll.* |
 
 ### 4.3 Y2K / 2000s
 
@@ -240,6 +280,8 @@ palette and the effect stack that reproduces it.
 | Y3 | **Bubble Inflate** | `#ff9ec7 #ff5fa2 #d61f69` | Inflate warp → pillow emboss → rim light → contact shadow |
 | Y4 | **Carbon Fibre** | `#1c1c1e #2c2c2e #3a3a3c` + gloss | Tiled weave texture → chisel bevel → sharp specular sweep |
 | Y5 | **Glitter Text** | `#ff69b4 #ffd700 #ffffff` + sparkle sprites | Flat fill → animated sparkle overlay (seeded) → soft glow. *Animated preset.* |
+| Y6 | **CD-ROM Deluxe** | `#eafcff #c6a4ff #ff9ad8 #9affdf #8fc7ff` | Angular rainbow disc fill → inner bevel → white inner glow → navy keyline → prism dispersion → hue-cycle track. *Animated: hue cycle.* |
+| Y7 | **Mall Fountain** | `#e4f5f0 #7aafb9 #3c607e #ffffff` (`calm-water`) | Calm-water ramp → inner bevel → white inner glow → blue keyline → reflection → slow specular sweep. *Animated: specular sweep.* |
 
 ### 4.4 1990s
 
@@ -274,6 +316,7 @@ drawn over the inside of it, so a shape reads as cut out and laid down rather th
 | N18 | **Airbrush Tee** | `#ffcf2e #ff4f9c #7a3fe0 #0f9fe8` | Two outer glows → sunset gradient → white inner glow → paint grain → overspray grain post. No stroke: a spray gun cannot draw one. Arch-up warp |
 | N19 | **Trapper Keeper** | `#ff2f86 #12bcd8` | Soft shadow → hard-edged diagonal colour panels → white satin sheen → inner bevel → dark keyline + white piping → reflection |
 | N20 | **Puffy Sticker** | `#fff3c2 #ffb03a #ff2f86` | Soft contact shadow → gloss gradient → deep pillow bevel → white inner glow → satin → 13px dark rim under a 10px white die-cut border → inflate warp |
+| N21 | **Maximum Presentation** | `#fff1bd #f59c37 #9b3037 #481f33` (`fire`) | Hard offset underlay → deep extrusion → Office fire ramp → inner bevel → warm inner glow → dark keyline → Stop warp |
 
 ### 4.4.1 Decorations
 
@@ -363,7 +406,8 @@ CRT Bloom, Film Grain, Distressed (mask by noise threshold), Chromatic Aberratio
 offset). **Cross-Polar Crystal** adds seeded mineral cells with dark extinction boundaries over an
 interference-colour field, chisel relief and a faceted Stop warp. **Satin Stitch Sampler** adds
 directional thread bundles, padded relief and a nested embroidered border with a gentle fabric-sag
-warp.
+warp. **Printer Jam** layers a cyan ink plate out of register under cream stock with aberration,
+glitch tears and grain.
 
 ### 4.7 Sweets / candy
 
@@ -1145,7 +1189,8 @@ equals the value at `t=0`.
 
 Planned defaults were 24 fps, 2 s loop, 48 frames. What ships is 12 fps over the same 2 s loop —
 24 frames — and no frame-rate control is exposed yet, so `exportAnimation`'s own default is the
-only rate a user can get. UI shows an estimated file size live and warns past 5 MB.
+only rate a user can get. The export UI reports rendering and encoding progress and offers a
+cancel action for animated exports.
 
 Frames render sequentially into the same FBO chain, but memory is **not** bounded at one frame:
 APNG builds a single palette across the whole sequence, so `UPNG.encode` cannot start until the

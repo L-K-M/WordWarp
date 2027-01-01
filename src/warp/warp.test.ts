@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { PRESET_WARP_IDS, type WarpSpec } from '../model/types';
+import { PRESET_WARP_IDS, type PathData, type WarpSpec } from '../model/types';
 import { isIdentityWarp } from '../render/fallback2d/warp';
 import { mapWarpPoint } from './index';
+import { mapMeshPoint } from './mesh';
 import { mapPathPoint } from './path';
 import { mapPerspectivePoint } from './perspective';
 
@@ -105,6 +106,39 @@ describe('perspective warp', () => {
 });
 
 describe('path warp', () => {
+  const defaultPath = {
+    commands: [
+      { type: 'M' as const, point: [0, 0.5] as [number, number] },
+      { type: 'C' as const, control1: [0.3, 0] as [number, number], control2: [0.7, 1] as [number, number], point: [1, 0.5] as [number, number] },
+    ],
+  };
+
+  it('keeps the first column at full height when the path starts with repeated points', () => {
+    const path: PathData = {
+      commands: [
+        { type: 'M', point: [0, 0.5] },
+        { type: 'L', point: [0, 0.5] },
+        { type: 'L', point: [0, 0.5] },
+        { type: 'L', point: [1, 0.5] },
+      ],
+    };
+
+    expect(mapPathPoint(0, 0, path)).toEqual([0, 0]);
+    expect(mapPathPoint(0, 1, path)).toEqual([0, 1]);
+    expect(mapPathPoint(1, 1, path)).toEqual([1, 1]);
+  });
+
+  it('leaves points unchanged when the entire path has zero length', () => {
+    const path: PathData = {
+      commands: [
+        { type: 'M', point: [0, 0] },
+        { type: 'L', point: [0, 0] },
+      ],
+    };
+
+    expect(mapPathPoint(0.25, 0.75, path)).toEqual([0.25, 0.75]);
+  });
+
   it('uses one continuous subpath instead of measuring jumps between moves', () => {
     const point = mapPathPoint(0.5, 0.5, {
       commands: [
@@ -113,9 +147,63 @@ describe('path warp', () => {
         { type: 'M', point: [0, 1] },
         { type: 'L', point: [1, 1] },
       ],
-    });
+    }, 1, 1);
 
     expect(point[0]).toBeCloseTo(0.5);
     expect(point[1]).toBeCloseTo(1);
+  });
+
+  it('leaves a straight horizontal path unchanged at any box proportions', () => {
+    const straight = {
+      commands: [
+        { type: 'M' as const, point: [0, 0.5] as [number, number] },
+        { type: 'L' as const, point: [1, 0.5] as [number, number] },
+      ],
+    };
+    for (const [u, v] of [[0.1, 0.2], [0.5, 0.5], [0.9, 0.8]]) {
+      const point = mapPathPoint(u!, v!, straight, 700, 130);
+      expect(point[0]).toBeCloseTo(u!, 10);
+      expect(point[1]).toBeCloseTo(v!, 10);
+    }
+  });
+
+  it('measures the default path normal in the real box proportions so letters stay upright', () => {
+    const width = 700;
+    const height = 130;
+    for (const u of [0.02, 0.25, 0.5, 0.75, 0.98]) {
+      const top = mapPathPoint(u, 0, defaultPath, width, height);
+      const bottom = mapPathPoint(u, 1, defaultPath, width, height);
+      const vertical: [number, number] = [(bottom[0] - top[0]) * width, (bottom[1] - top[1]) * height];
+      expect(Math.hypot(vertical[0], vertical[1])).toBeCloseTo(height, 4);
+
+      const before = mapPathPoint(Math.max(0, u - 0.01), 0.5, defaultPath, width, height);
+      const after = mapPathPoint(Math.min(1, u + 0.01), 0.5, defaultPath, width, height);
+      const tangent: [number, number] = [(after[0] - before[0]) * width, (after[1] - before[1]) * height];
+      const normal: [number, number] = [-tangent[1], tangent[0]];
+      const cosine = Math.abs(
+        (vertical[0] * normal[0] + vertical[1] * normal[1])
+        / (Math.hypot(vertical[0], vertical[1]) * Math.hypot(normal[0], normal[1])),
+      );
+      const angleDegrees = (Math.acos(Math.min(1, cosine)) * 180) / Math.PI;
+      expect(angleDegrees, `u=${u}`).toBeLessThan(3);
+    }
+  });
+
+  it('keeps the legacy normalized result for a square box', () => {
+    expect(mapPathPoint(0.2, 0, defaultPath, 1, 1)[0]).toBeCloseTo(0.15830826562758935, 6);
+    expect(mapPathPoint(0.2, 0, defaultPath, 1, 1)[1]).toBeCloseTo(-0.142440713813081, 6);
+    expect(mapPathPoint(0.5, 0.5, defaultPath, 1, 1)[0]).toBeCloseTo(0.5, 6);
+    expect(mapPathPoint(0.8, 1, defaultPath, 1, 1)[1]).toBeCloseTo(1.142440713813081, 6);
+  });
+});
+
+describe('extended ink mapping', () => {
+  it('continues a mesh warp past its boundary cells instead of clamping every overhang to the edge', () => {
+    const mesh = { cols: 1, rows: 1, points: [0, 0, 2, 0, 0, 1, 2, 1] };
+    expect(mapMeshPoint(0.5, 0.5, mesh)).toEqual([1, 0.5]);
+    // Past both ends the same affine cell extrapolates continuously: u = 1.25 lands at x = 2.5,
+    // and u = -0.25 lands at x = -0.5.
+    expect(mapMeshPoint(1.25, 0.5, mesh).map((v) => Math.round(v * 100) / 100)).toEqual([2.5, 0.5]);
+    expect(mapMeshPoint(-0.25, 0.5, mesh).map((v) => Math.round(v * 100) / 100)).toEqual([-0.5, 0.5]);
   });
 });

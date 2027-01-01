@@ -397,6 +397,24 @@ function sparkleTrack(): AnimationTrack {
   return { id: 'sparkle-track', kind: 'sparkle', enabled: true, duration: 2, params: { amount: 16 }, seed: 971 };
 }
 
+/**
+ * A stable, small seed for a preset's procedural texture.
+ *
+ * Applying a preset gives every effect a fresh id, so the historic id-derived texture seed made
+ * the same look produce different grain each time it was applied. Presets now carry a fixed
+ * seed derived from their id and effect position; documents saved before this keep deriving
+ * their seed from the effect id and look unchanged.
+ */
+function presetTextureSeed(presetId: string, effectIndex: number): number {
+  const value = `${presetId}:${effectIndex}`;
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return 1 + ((hash >>> 0) % 1_000_000);
+}
+
 function definePreset(
   id: string,
   name: string,
@@ -407,7 +425,10 @@ function definePreset(
   tags: string[] = [],
   animations: AnimationTrack[] = [],
 ): Preset {
-  effects.forEach((effect, index) => { effect.id = `${id}-${effect.kind}-${index}`; });
+  effects.forEach((effect, index) => {
+    effect.id = `${id}-${effect.kind}-${index}`;
+    if (effect.kind === 'textureOverlay') effect.seed = presetTextureSeed(id, index);
+  });
   return {
     id,
     name,
@@ -543,13 +564,14 @@ export const BUILT_IN_PRESETS: Preset[] = [
   ], none(), ['silver', 'polished', 'mirror', 'bar']),
   definePreset('turbine', 'Turbine', 'metallic', ['#f2f4f8', '#9aa0ae', '#7c8292', '#e8eaf0'], [
     // Spun metal: an angular sweep of alternating silver tones is what a machined face does to
-    // light, and the specular sweep drags the glint around it.
+    // light. Scrolling the gradient stops rotates the spun bands the way a specular sweep rotates
+    // a ramp; `specularSweep` only drives matcap and ramp paints, so it left this gradient still.
     shadow('#0d0f14', 10, 8, 0.55),
     fill(gradient(['#e8eaf0', '#9aa0ae', '#f2f4f8', '#7c8292', '#e8eaf0', '#a6acba', '#f5f7fa', '#878d9c', '#e8eaf0'], 0, 'angular')),
     bevel(8, 'inner', 150),
     stroke(2, '#1a1d26'),
   ], none(), ['spun', 'machined', 'silver', 'animated'], [
-    { id: 'turbine-sweep', kind: 'specularSweep', enabled: true, duration: 4, params: {}, seed: 8 },
+    { id: 'turbine-sweep', kind: 'rainbowScroll', enabled: true, duration: 4, params: {}, seed: 8 },
   ]),
   definePreset('chrome-dome', 'Chrome Dome', 'metallic', ['#ffffff', '#dfe5ef', '#9099ac', '#2e3342'], [
     // A radial silver with the highlight pushed off-centre reads as a domed stud; the centre
@@ -579,7 +601,8 @@ export const BUILT_IN_PRESETS: Preset[] = [
     stroke(2, '#120826'),
   ], warp('textSlantUp', 0.35), ['chrome', 'outrun', 'horizon', 'banded']),
   definePreset('neon-grid', 'Neon Grid', 'synthwave', ['#00ffff', '#ff00ff', '#191970', '#0d0221'], [
-    glow('#ff00ff', 38, 0.65), glow('#00ffff', 17, 0.95), fill(solid('#102037', 0.3)), stroke(4, '#00ffff'),
+    // The dark interior keeps the tube legible against a light background.
+    glow('#ff00ff', 38, 0.65), glow('#00ffff', 17, 0.95), fill(solid('#0a1730')), stroke(4, '#00ffff'),
   ], none(), ['neon', 'cyan']),
   definePreset('miami-vice', 'Miami Vice', 'synthwave', ['#40e0d0', '#ff7f50', '#fc8eac', '#98fb98'], [
     glow('#ff8ac6', 16, 0.45), longShadow(72, '#293078', 45), fill(gradient(['#40e0d0', '#ff7f50', '#fc8eac'], 45)), stroke(2, '#ffffff'),
@@ -588,7 +611,8 @@ export const BUILT_IN_PRESETS: Preset[] = [
     shadow('#00e7ff', 12, 5, 0.75), glow('#ff0090', 30, 0.75), fill(ramp('chrome-ii')), bevel(8),
   ], warp('textSlantUp', 0.32), ['chrome', 'pink']),
   definePreset('laser-beam', 'Laser Beam', 'synthwave', ['#39ff14', '#00ffff', '#ffffff', '#071018'], [
-    glow('#00ffff', 34, 0.8), fill(solid('#39ff14', 0.28)), stroke(3, '#ffffff'), post('scanlines', { amount: 0.16, period: 4 }, 0.5),
+    glow('#00ffff', 34, 0.8), fill(solid('#0b2310')), innerGlow('#39ff14', 10, 0.55),
+    stroke(3, '#eafff2'), post('scanlines', { amount: 0.16, period: 4 }, 0.5),
   ], none(), ['laser', 'green']),
   definePreset('vhs-tracking', 'VHS Tracking', 'synthwave', ['#ff0000', '#00ffff', '#ffffff', '#1a1a1a'], [
     fill(solid('#f4f6ff')), post('aberration', { amount: 4 }, 0.85), post('glitch', { amount: 0.25 }, 0.55), post('grain', { amount: 0.12 }, 0.4),
@@ -598,7 +622,10 @@ export const BUILT_IN_PRESETS: Preset[] = [
     shadow('#00305c', 10, 14, 0.5), fill(gradient(['#ffffff', '#7ec8ff', '#0a84ff', '#00417a'])), innerGlow('#ffffff', 10, 0.55), innerShadow('#00345f', 4, 8), stroke(1.5, '#004b8d'),
   ], none(), ['aqua', 'gel']),
   definePreset('web20-gloss', 'Web 2.0 Gloss', 'y2k', ['#ffffff', '#d0e8ff', '#5aa9e6', '#1b6ca8'], [
-    glow('#7ec8ff', 15, 0.4), fill(gradient(['#ffffff', '#d0e8ff', '#5aa9e6', '#1b6ca8'])), innerGlow('#ffffff', 13, 0.6), reflection(),
+    // The top of the gloss is pale by design, so a deeper blue keyline keeps the letter from
+    // dissolving into a white or transparent ground.
+    glow('#7ec8ff', 15, 0.4), fill(gradient(['#eef8ff', '#bfe3ff', '#5aa9e6', '#1b6ca8'])),
+    innerGlow('#ffffff', 13, 0.6), stroke(3, '#1a5686'), reflection(),
   ], none(), ['gloss', 'web']),
   definePreset('millennium-chrome', 'Millennium Chrome', 'y2k', ['#f4fbff', '#c2d8ea', '#7d95ad', '#f0f8ff'], [
     // Frutiger-era brushed aluminium: the same banded construction as the metal shelf, washed
@@ -665,21 +692,24 @@ export const BUILT_IN_PRESETS: Preset[] = [
     longShadow(150, '#25233b', 45, true), fill(solid('#ff6348')),
   ], none(), ['flat', 'shadow']),
   definePreset('letterpress', 'Letterpress', 'dimensional', ['#efe7d8', '#3a3226', '#b6aa97', '#ffffff'], [
-    fill(solid('#d8cdbc')), innerShadow('#3a3226', 3, 7, 0.58), innerGlow('#ffffff', 5, 0.45),
+    // Warm beige card with a debossed edge and a hairline ink boundary, so the impressed word is
+    // still legible against a pale or transparent ground without turning into an outlined style.
+    fill(solid('#d0c3ad')), innerShadow('#3a3226', 3, 7, 0.7), innerGlow('#ffffff', 5, 0.55),
+    stroke(2.5, '#6b5c45'),
   ], none(), ['paper', 'emboss']),
   definePreset('inflated-balloon', 'Inflated Balloon', 'dimensional', ['#ff4d6d', '#ffffff', '#a91039', '#ffb1c0'], [
     shadow('#8a0f31', 10, 16, 0.5), fill(gradient(['#ffffff', '#ff9aad', '#ff4d6d', '#a91039'])), bevel(30, 'pillow', 220), innerGlow('#ffffff', 14, 0.7),
   ], warp('textInflate', 0.94, 0.8), ['balloon', 'pillow']),
   definePreset('frosted-glass', 'Frosted Glass', 'dimensional', ['#eafdff', '#bfe9ff', '#9fd4ff', '#ffffff'], [
-    shadow('#1b3a55', 12, 18, 0.28), glow('#bfe9ff', 26, 0.4),
-    Object.assign(fill(gradient(['#eafdff', '#bfe9ff', '#9fd4ff', '#dff7ff'])), { opacity: 0.5 }),
+    shadow('#1b3a55', 12, 18, 0.4), glow('#bfe9ff', 26, 0.4),
+    Object.assign(fill(gradient(['#d9f2ff', '#a4d9ff', '#76b9e8', '#c9efff'])), { opacity: 0.7 }),
     innerGlow('#ffffff', 14, 0.55),
     Object.assign(bevel(6, 'inner', 90), {
       highlight: { color: [1, 1, 1, 1], blendMode: 'screen', opacity: 0.5 },
       shadow: { color: [0.5, 0.65, 0.8, 1], blendMode: 'multiply', opacity: 0.35 },
     }),
     texture('grain', 0.08),
-    Object.assign(stroke(1.5, '#ffffff'), { opacity: 0.6 }),
+    Object.assign(stroke(4.5, '#235f82'), { opacity: 0.95 }),
     reflection(0.35, 0.2),
   ], none(), ['glass', 'glassmorphism', 'modern']),
   definePreset('clay', 'Clay', 'dimensional', ['#f6cdbd', '#e0a18b', '#b86a52', '#4a1f12'], [
@@ -720,7 +750,9 @@ export const BUILT_IN_PRESETS: Preset[] = [
     shadow('#071408', 10, 8, 0.6), fill(ramp('chrome-ii')), post('aberration', { amount: 3 }, 0.6), post('glitch', { amount: 0.2 }, 0.4),
   ], warp('textInflate', 0.5, 0.6), ['acid', 'rave']),
   definePreset('vhs-title-card', 'VHS Title Card', 'synthwave', ['#ffffff', '#00e5ff', '#ff00a0', '#1a1a2e'], [
-    vhsShadow('#00e5ff', 90), vhsShadow('#ff00a0', 270), fill(solid('#f4f6ff')), stroke(1, '#0b0c12'),
+    // White card lettering needs a solid keyline before it can sit on a light ground; the cyan
+    // and magenta plates still supply the tracking error outside it.
+    vhsShadow('#00e5ff', 90), vhsShadow('#ff00a0', 270), fill(solid('#f4f6ff')), stroke(3, '#0b0c12'),
   ], warp('textSlantUp', 0.3), ['vhs', 'title']),
   definePreset('arcade-cabinet', 'Arcade Cabinet', 'synthwave', ['#ff00a0', '#ffffff', '#ffe600', '#14061f'], [
     glow('#ff00a0', 30, 0.75), fill(gradient(['#ffe600', '#ff5e00', '#ff00a0'], 100)), stroke(6, '#ff00a0'), stroke(2, '#ffffff'),
@@ -816,27 +848,31 @@ export const BUILT_IN_PRESETS: Preset[] = [
     mottle(1.7, 'overlay', 0.9), innerGlow('#0b2a4a', 16, 0.45), texture('grain', 0.12),
   ], none(), ['ink', 'watercolour', 'wash', 'organic']),
   definePreset('liquid-glass', 'Liquid Glass', 'dimensional', ['#ffffff', '#cfe6f7', '#5f7d94', '#101922'], [
-    // A glass letter is almost entirely edge. The body is barely tinted, and everything that makes
-    // it read as a solid object -- the swollen surface, the rim light, the bright edge -- lives in
-    // the first few pixels inside the outline. The dispersion at the end is the only part that
-    // says "this is refracting" rather than "this is shiny".
-    shadow('#08121c', 16, 26, 0.42), fill(solid('#dbecf8', 0.62)), pillowBevel(26, 300, '#ffffff'),
-    innerGlow('#ffffff', 9, 0.85), satin('#9fd4ff', 0.3), stroke(1.5, '#ffffff'),
+    // A glass letter is almost entirely edge. The body carries enough blue tint to register on a
+    // light page, and a cool outer rim under a narrow white glint gives the edge a readable
+    // contour instead of a white line that vanished on white. Dispersion says "refracting"
+    // rather than "shiny".
+    shadow('#08121c', 16, 26, 0.42), fill(solid('#cfe4f2', 0.72)), pillowBevel(26, 300, '#ffffff'),
+    innerGlow('#ffffff', 9, 0.85), satin('#9fd4ff', 0.3),
+    stroke(4.5, '#33627e'), stroke(1.4, '#ffffff'),
     dispersion(3, 0.55),
   ], none(), ['glass', 'translucent', 'liquid', 'refraction']),
   definePreset('prism-glass', 'Prism Glass', 'dimensional', ['#ff7ae0', '#7affd8', '#7ab8ff', '#0b0f1c'], [
-    // Same construction, dispersion pushed until the fringe becomes the subject. The iridescent
-    // rim gives the split something saturated to fan out.
+    // Same construction, dispersion pushed until the fringe becomes the subject. A violet outer
+    // edge under the white glint holds the shape on pale grounds where the iridescent fill alone
+    // washed out.
     shadow('#05070f', 12, 24, 0.5),
-    glow('#8affe0', 22, 0.4), fill(solid('#e8f4ff', 0.58)), pillowBevel(24, 320, '#ffffff'),
-    innerGlow('#ffd7f5', 12, 0.7), stroke(2, '#ffffff'), dispersion(9, 0.9),
+    glow('#8affe0', 22, 0.4), fill(solid('#dbe9f7', 0.68)), pillowBevel(24, 320, '#ffffff'),
+    innerGlow('#ffd7f5', 12, 0.7), stroke(4.5, '#59448f'), stroke(1.4, '#ffffff'),
+    dispersion(9, 0.9),
   ], none(), ['glass', 'prism', 'iridescent', 'dispersion']),
   definePreset('frosted-ice', 'Frosted Ice', 'dimensional', ['#eaf7ff', '#a7d8f0', '#4d7f9e', '#0d1c26'], [
     // Frost is glass that scatters instead of transmitting, so the body carries more tint and a
-    // fine noise, and the dispersion drops to the barest fringe.
-    shadow('#061019', 14, 22, 0.45), fill(gradient(['#f4fbff', '#b9e2f5', '#6ba3c4'], 168)),
+    // fine noise, and the dispersion drops to the barest fringe. A blue-grey rim under the white
+    // edge keeps the ice readable on a bright page.
+    shadow('#061019', 14, 22, 0.45), fill(gradient(['#e8f7ff', '#9ad2ee', '#4f88ab'], 168)),
     pillowBevel(22, 260, '#ffffff'), texture('noise', 0.22), innerGlow('#ffffff', 14, 0.6),
-    stroke(1.5, '#e6f6ff'), dispersion(2, 0.35),
+    stroke(4.5, '#24506f'), stroke(1.4, '#e6f6ff'), dispersion(2, 0.35),
   ], none(), ['glass', 'ice', 'frost', 'winter']),
   definePreset('pixel-arcade', 'Pixel Arcade', 'nineties', ['#ffe14d', '#ff5e00', '#d81159', '#1b0f2b'], [
     // The stack ahead of the block pass is deliberately ordinary -- a ramp, an outline, a hard
@@ -896,9 +932,11 @@ export const BUILT_IN_PRESETS: Preset[] = [
     { id: 'bubblegum-pulse', kind: 'pulse', enabled: true, duration: 1.6, params: { amount: 0.07 }, seed: 11 },
   ]),
   definePreset('lollipop', 'Lollipop', 'sweets', ['#ff2e63', '#ffe600', '#39ff14', '#00e5ff'], [
+    // A tall arch keeps the swirled rainbow readable as a word. The full circle mapping wrapped
+    // the whole line around a ring and overlapped its own letters into an unreadable loop.
     shadow('#5c0f2e', 7, 8, 0.45), fill(gradient(['#ff2e63', '#ff9f1c', '#ffe600', '#39ff14', '#00e5ff', '#a84dff'], 0, 'angular')),
-    bevel(8, 'inner', 170), innerGlow('#ffffff', 9, 0.65), stroke(2, '#ffffff'),
-  ], warp('textCircle', 1.1, 0.6), ['candy', 'rainbow', 'swirl', 'animated'], [
+    bevel(8, 'inner', 170), innerGlow('#ffffff', 9, 0.65), stroke(4.5, '#3a1230'), stroke(1.6, '#ffffff'),
+  ], warp('textArchUp', 0.86, 0.72), ['candy', 'rainbow', 'swirl', 'animated'], [
     { id: 'lollipop-hue', kind: 'hueCycle', enabled: true, duration: 4, params: {}, seed: 77 },
   ]),
   definePreset('licorice', 'Licorice Twist', 'sweets', ['#1a1a1c', '#000000', '#8a1538', '#3a0d14'], [
@@ -918,8 +956,10 @@ export const BUILT_IN_PRESETS: Preset[] = [
     innerGlow('#8a0a12', 10, 0.5), post('aberration', { amount: 2 }, 0.35),
   ], warp('textCanDown', 0.42), ['blood', 'drip', 'halloween']),
   definePreset('ghost', 'Ghost', 'spooky', ['#eaf0ff', '#b9c8ff', '#ffffff', '#5c6aa8'], [
-    glow('#aab8ff', 22, 0.55), shadow('#3a4268', 8, 8, 0.3), fill(solid('#eaf0ff', 0.72)), satin('#7d8fd4', 0.5),
-    stroke(1.5, '#ffffff'),
+    // Still translucent, but tinted enough to show on a pale page, with a cool spectral rim where
+    // the white outline used to disappear.
+    glow('#aab8ff', 22, 0.55), shadow('#3a4268', 8, 8, 0.3), fill(solid('#eaf0ff', 0.86)), satin('#7d8fd4', 0.5),
+    stroke(4, '#5967a3'),
   ], warp('textWave1', 0.5, 0.6), ['ghost', 'spectral'], [
     { id: 'ghost-flicker', kind: 'neonFlicker', enabled: true, duration: 1.6, params: {}, seed: 13 },
   ]),
@@ -968,22 +1008,30 @@ export const BUILT_IN_PRESETS: Preset[] = [
     bevel(10, 'pillow', 180), innerGlow('#fff3a0', 12, 0.7), post('aberration', { amount: 3 }, 0.5),
   ], warp('textInflate', 0.7, 0.7), ['sun', 'solar', 'flare']),
   definePreset('galaxy-spiral', 'Galaxy Spiral', 'cosmic', ['#ff6ec7', '#6ec7ff', '#6a4dff', '#0d0d2b'], [
+    // A rolling wave suggests a spiral arm without folding the word around a full circle; the
+    // angular gradient scroll is what makes the colour drift like a turning galaxy.
     glow('#6ec7ff', 26, 0.55), shadow('#06061a', 9, 7, 0.6), fill(gradient(['#ff6ec7', '#a84dff', '#3a2fd6', '#6ec7ff', '#ff6ec7'], 0, 'angular')),
     satin('#ffffff', 0.4), texture('grain', 0.2), stroke(1.5, '#c9b8ff'),
-  ], warp('textCircle', 1.15, 0.6), ['galaxy', 'spiral', 'vortex'], [
-    { id: 'galaxy-spin', kind: 'specularSweep', enabled: true, duration: 5, params: {}, seed: 55 },
+  ], warp('textWave2', 0.55, 0.62), ['galaxy', 'spiral', 'vortex'], [
+    { id: 'galaxy-spin', kind: 'rainbowScroll', enabled: true, duration: 5, params: {}, seed: 55 },
   ]),
   definePreset('black-hole', 'Black Hole', 'cosmic', ['#ffffff', '#ffd166', '#6a4dff', '#000000'], [
-    glow('#ffd166', 22, 0.6), glow('#a84dff', 12, 0.5), fill(solid('#0a0a14', 0.92)), stroke(3, '#ffd166'),
+    // Gravity squeezes the waist of the word instead of mapping it onto a ring, so the gold rim
+    // and event-horizon glow frame legible letters.
+    glow('#ffd166', 22, 0.6), glow('#a84dff', 12, 0.5), fill(solid('#0a0a14')), stroke(3, '#ffd166'),
     post('aberration', { amount: 4 }, 0.6), post('scanlines', { amount: 0.12, period: 4 }, 0.4),
-  ], warp('textRingInside', 0.9, 0.6), ['black', 'hole', 'event']),
+  ], warp('textDeflate', 0.62, 0.68), ['black', 'hole', 'event']),
   definePreset('red-giant', 'Red Giant', 'cosmic', ['#ffb36b', '#ff5a3c', '#b3002d', '#3d0014'], [
     glow('#ff5a3c', 28, 0.65), shadow('#2a0008', 9, 8, 0.55), fill(gradient(['#ffc9a0', '#ff7a4d', '#d6153a', '#6a0018'])),
     chiselBevel(9, 180), innerGlow('#ffd9a0', 10, 0.55), post('grain', { amount: 0.12 }, 0.4),
   ], warp('textDeflate', 0.45), ['star', 'giant', 'space']),
   definePreset('starfield', 'Starfield', 'cosmic', ['#ffffff', '#ffd166', '#aab8ff', '#0a0a1f'], [
-    glow('#ffd166', 18, 0.5), shadow('#05050f', 8, 8, 0.6), fill(solid('#e8ecff', 0.95)), texture('halftone', 0.5),
-    stroke(1.5, '#ffffff'), innerGlow('#ffffff', 8, 0.6), post('grain', { amount: 0.2 }, 0.5),
+    // Night-sky body with the halftone grid screened on as stars; the old near-white face and
+    // white dots turned into a pale smudge on a transparent or light ground.
+    glow('#ffd166', 18, 0.5), shadow('#05050f', 8, 8, 0.6),
+    fill(gradient(['#3b4a86', '#1b2350', '#070a1e'], 168)),
+    Object.assign(texture('halftone', 0.7), { blendMode: 'screen' as const }),
+    stroke(1.5, '#c9d4ff'), innerGlow('#ffffff', 8, 0.45), post('grain', { amount: 0.2 }, 0.5),
   ], warp('textWave4', 0.3), ['stars', 'night', 'sky'], [
     { id: 'starfield-sparkle', kind: 'sparkle', enabled: true, duration: 2, params: { amount: 20 }, seed: 99 },
   ]),
@@ -1186,6 +1234,83 @@ export const BUILT_IN_PRESETS: Preset[] = [
     bevel(24, 'pillow', 200), innerGlow('#ffffff', 10, 0.5), satin('#ffffff', 0.18),
     stroke(13, '#2b1b3f'), stroke(10, '#ffffff'),
   ], warp('textInflate', 0.7, 0.65), ['sticker', 'puffy', 'glossy', 'die-cut', 'scrapbook']),
+
+  // ## Later catalogue additions
+  //
+  // Invitations, logos and period pastiche that reuse the existing primitives. Every one carries
+  // an opaque or strongly tinted body with a readable edge so it still works on a transparent
+  // export as well as on a dark poster.
+  definePreset('champagne-hologram', 'Champagne Hologram', 'metallic', ['#fff8e3', '#f4d996', '#c49a4a', '#fff3c9'], [
+    // Pale gold angular foil with a fine grain that sparkles; the dark state edge keeps the light
+    // end of the sweep from vanishing into a pale ground.
+    shadow('#3a2a0c', 10, 12, 0.42),
+    fill(gradient(['#fffdf2', '#f6e1a6', '#fff6d6', '#d2aa5e', '#fff0bd', '#c59b4e', '#fff9e8'], 35, 'angular')),
+    bevel(10, 'inner', 165), innerGlow('#fff9e4', 9, 0.6), satin('#fff2cf', 0.25),
+    stroke(2, '#7a5a22'), texture('grain', 0.1),
+  ], none(), ['champagne', 'hologram', 'gold', 'pearl', 'wedding', 'invitation', 'logo', 'animated'], [
+    { id: 'champagne-sparkle', kind: 'sparkle', enabled: true, duration: 2.4, params: { amount: 16 }, seed: 118 },
+  ]),
+  definePreset('velvet-rope', 'Velvet Rope', 'metallic', ['#330815', '#a51d3e', '#e8b35a', '#ffd9a0'], [
+    // Burgundy satin with a warm gilded bevel and keyline; the bevel carries its own gold highlight
+    // so the lighting stays on the fabric rather than washing the whole face with the document light.
+    shadow('#120309', 10, 16, 0.55),
+    fill(gradient(['#8a1c38', '#b22447', '#5e0f24', '#2f0712'], 168)),
+    satin('#ffd9a0', 0.32),
+    Object.assign(bevel(9, 'inner', 175), {
+      highlight: { color: hexColor('#ffe4a8'), blendMode: 'screen', opacity: 0.65 },
+      shadow: { color: hexColor('#22050c'), blendMode: 'multiply', opacity: 0.55 },
+    }),
+    innerShadow('#1d040b', 4, 8, 0.55), texture('grain', 0.14),
+    stroke(2.5, '#d9aa55'),
+  ], none(), ['velvet', 'burgundy', 'gold', 'luxury', 'wedding', 'invitation', 'logo']),
+  definePreset('dial-up-portal', 'Dial-Up Portal', 'synthwave', ['#06151f', '#24d6ff', '#ff3fd0', '#d7fbff'], [
+    // Horizon-band cyan chrome between magenta and cyan blooms, with the scanline post rolling
+    // slowly across the face like a CRT receiving a connection.
+    glow('#ff3fd0', 28, 0.5), glow('#24d6ff', 16, 0.75),
+    fill(bandedGradient([
+      [0, '#07202e'], [0.2, '#0b6a8a'], [0.47, '#c9f7ff'], [0.52, '#0d3950'],
+      [0.78, '#2ba7c4'], [1, '#d7fbff'],
+    ], 168)),
+    bevel(7, 'inner', 135), stroke(2, '#06151f'),
+    post('scanlines', { amount: 0.18, period: 4 }, 0.45),
+  ], warp('textWave4', 0.38, 0.58), ['modem', 'dial-up', 'cyber', 'portal', 'neon', 'retro', 'animated'], [
+    { id: 'portal-roll', kind: 'scanlineRoll', enabled: true, duration: 4, params: {}, seed: 31 },
+  ]),
+  definePreset('maximum-presentation', 'Maximum Presentation', 'nineties', ['#fff1bd', '#f59c37', '#9b3037', '#481f33'], [
+    // Everything the school computer club wanted at once: Office fire ramp, tapered Stop warp,
+    // deep extrusion and a hard offset underlay, kept readable by the dark keyline.
+    shadow('#1a0a06', 14, 0, 1),
+    extrude(54, '#481f33', 90),
+    fill(ramp('fire')), bevel(8, 'inner', 140), innerGlow('#ffe6a0', 8, 0.35),
+    stroke(3, '#2b0a02'),
+  ], warp('textStop', 0.42, 0.55), ['office', 'wordart', 'maximal', 'fire', 'presentation', 'logo', 'title']),
+  definePreset('cd-rom-deluxe', 'CD-ROM Deluxe', 'y2k', ['#eafcff', '#c6a4ff', '#ff9ad8', '#9affdf'], [
+    // The iridescent disc face: a conic rainbow that slowly turns through hue, split at the rim
+    // with prism dispersion and held by a navy keyline.
+    shadow('#0a0a1c', 10, 10, 0.5),
+    fill(gradient(['#eafcff', '#c6a4ff', '#ff9ad8', '#9affdf', '#8fc7ff', '#eafcff'], 30, 'angular')),
+    bevel(12, 'inner', 190), innerGlow('#ffffff', 8, 0.6),
+    stroke(2, '#27305e'), dispersion(4, 0.65),
+  ], none(), ['cd', 'cd-rom', 'hologram', 'iridescent', 'y2k', 'chrome', 'animated'], [
+    { id: 'cd-hue', kind: 'hueCycle', enabled: true, duration: 5, params: {}, seed: 64 },
+  ]),
+  definePreset('mall-fountain', 'Mall Fountain', 'y2k', ['#e4f5f0', '#7aafb9', '#3c607e', '#ffffff'], [
+    // Calm-water ramp with a gentle specular sweep, a soft inner glint and a reflection of the
+    // polished surround; the dark blue edge keeps the pale water readable on light pages.
+    shadow('#123244', 10, 12, 0.4),
+    fill(ramp('calm-water')), bevel(8, 'inner', 150), innerGlow('#ffffff', 10, 0.5),
+    stroke(2, '#2c5a74'), reflection(0.4, 0.28),
+  ], none(), ['fountain', 'water', 'mall', 'calm', 'reflection', 'animated'], [
+    { id: 'fountain-sweep', kind: 'specularSweep', enabled: true, duration: 8, params: {}, seed: 12 },
+  ]),
+  definePreset('printer-jam', 'Printer Jam', 'texture', ['#f4f1e8', '#1a1a1a', '#ff3f7f', '#00b7c7'], [
+    // Ink on cream stock with a cyan plate out of register and horizontal glitch tears; the dark
+    // outline keeps the paper edge visible on transparency.
+    shadow('#111111', 7, 0, 1), inkPlate('#00b7c7', 5, 350, 0.75),
+    fill(solid('#f4f1e8')), stroke(2, '#111111'),
+    post('aberration', { amount: 2 }, 0.55), post('glitch', { amount: 0.22 }, 0.55),
+    post('grain', { amount: 0.18 }, 0.4),
+  ], none(), ['printer', 'misprint', 'glitch', 'zine', 'mono', 'retro']),
 ];
 
 /**

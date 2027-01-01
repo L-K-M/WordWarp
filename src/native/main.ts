@@ -4,16 +4,18 @@ import {
 } from '../animation/evaluate';
 import { createEffect, EFFECT_KINDS } from '../effects/defaults';
 import { exportAnimation } from '../export/animation';
+import { exportFilename } from '../export/filename';
 import { getExportBounds, validateExportSize } from '../export/bounds';
 import { exportErrorMessage } from '../export/errors';
 import { renderPngOnSurface } from '../export/render-png';
-import { createId } from '../lib/id';
+import { MAX_DOCUMENT_BYTES } from '../share/url';
 import {
   createDefaultDocument,
   createDefaultTextElement,
   createStampElement,
   STAMP_LABELS,
 } from '../model/defaults';
+import { duplicateElement } from '../model/duplicate';
 import { parseDocument } from '../model/schema';
 import { loadDocument } from '../model/migrations';
 import {
@@ -37,6 +39,7 @@ import {
   createDocumentStore,
   type DocumentRecipe,
 } from '../state/document-store';
+import { SelectionTracker } from '../state/selection';
 import {
   ensureFontsForDocument,
   getFontCatalogEntry,
@@ -78,10 +81,25 @@ function freshDocument(): WordWarpDocument {
 const android = Boolean(window.WordWarpAndroid);
 const initial = freshDocument();
 const store = createDocumentStore(initial);
-const presetIds = new Map<string, string>([
-  [initial.elements[0]!.effects[0]!.id, 'chrome-classic'],
-]);
-let selectedElementId: string | null = initial.elements[0]!.id;
+/**
+ * The style each layer came from, kept by the id of every effect that style installed rather
+ * than by layer or by the first effect. Undo brings back the effects of the style applied
+ * before, a layer keeps its style when its stack is reordered, and a copy that gives its
+ * effects new ids can carry the style over.
+ */
+const presetIds = new Map<string, string>();
+function rememberStyle(element: Element, presetId: string): void {
+  for (const effect of element.effects) presetIds.set(effect.id, presetId);
+}
+function styleOf(element: Element | undefined): string | null {
+  for (const effect of element?.effects ?? []) {
+    const presetId = presetIds.get(effect.id);
+    if (presetId) return presetId;
+  }
+  return null;
+}
+rememberStyle(initial.elements[0]!, 'chrome-classic');
+const selection = new SelectionTracker(initial.elements[0]!.id);
 let revision = 0;
 let exporting = false;
 const view: NativeView = {
@@ -112,7 +130,7 @@ const label = (value: string) =>
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/^./, (s) => s.toUpperCase());
 function selected(doc = store.getState().document): Element {
-  const element = doc.elements.find((item) => item.id === selectedElementId);
+  const element = doc.elements.find((item) => item.id === selection.id);
   if (!element) throw new Error('Select a layer first.');
   return element;
 }
@@ -123,15 +141,14 @@ function editable(doc: WordWarpDocument): Element {
 }
 function snapshot(): NativeState {
   const current = store.getState();
-  if (!current.document.elements.some((e) => e.id === selectedElementId))
-    selectedElementId = null;
+  const selectedElementId = selection.id;
   const element = current.document.elements.find(
     (e) => e.id === selectedElementId,
   );
   view.duration = documentAnimationDuration(current.document);
   return {
     text: element?.type === 'text' ? element.text : '',
-    presetId: presetIds.get(element?.effects[0]?.id ?? '') ?? null,
+    presetId: styleOf(element),
     canUndo: current.past.length > 0,
     canRedo: current.future.length > 0,
     revision,
@@ -161,7 +178,7 @@ function draw(
   canvas.update({
     document,
     previewMode,
-    selectedElementId,
+    selectedElementId: selection.id,
     revision,
     view: { ...view },
   });
@@ -177,15 +194,18 @@ function stopPlayback(): void {
     publishView();
   }
 }
-function edit(title: string, recipe: DocumentRecipe, mergeKey?: string): void {
+function edit(title: string, recipe: DocumentRecipe, mergeKey?: string, onValid?: () => void): void {
   stopPlayback();
   store.getState().updateDocument(
     title,
     (doc) => {
       recipe(doc);
       // Validation happens within the Immer transaction: invalid edits never enter history.
-      parseDocument(doc);
-      documentAnimationDuration(doc);
+      const next = parseDocument(doc);
+      checkSize(next.elements, 'would have');
+      checkEditBytes(next);
+      documentAnimationDuration(next);
+      onValid?.();
     },
     mergeKey,
   );
@@ -195,10 +215,17 @@ function edit(title: string, recipe: DocumentRecipe, mergeKey?: string): void {
 let androidDrag: { id: string; title: string; transform?: Transform } | null = null;
 
 function applyTransform(title: string, id: string, transform: Transform): void {
-  store.getState().updateDocument(title, (doc) => {
-    const element = doc.elements.find((e) => e.id === id);
-    if (element && !element.locked) element.transform = transform;
-  });
+  try {
+    store.getState().updateDocument(title, (doc) => {
+      const element = doc.elements.find((e) => e.id === id);
+      if (!element || element.locked) return;
+      element.transform = transform;
+      checkEditBytes(doc);
+    });
+  } catch (error) {
+    draw();
+    postToHost({ type: 'error', message: error instanceof Error ? error.message : 'Could not move the layer.' });
+  }
 }
 
 function finishAndroidDrag(): void {
@@ -217,8 +244,8 @@ if (android) {
 const canvas = mountCanvas({
   command: dispatch,
   select: (id) => {
-    if (id !== selectedElementId) {
-      selectedElementId = id;
+    if (id !== selection.id) {
+      selection.select(id);
       publish();
     }
   },
@@ -256,6 +283,47 @@ function reorder<T>(list: T[], index: number, target: number): void {
   const [item] = list.splice(index, 1);
   list.splice(Math.max(0, Math.min(list.length, target)), 0, item!);
 }
+/**
+ * What the native editors can hold. Every state event carries the whole document, and each layer
+ * is rendered on every edit, so a document with thousands of layers freezes the editor and is
+ * then restored from the snapshot on every start. The document schema sets no such bounds.
+ */
+const LIMITS = { layers: 256, effects: 128, animations: 64, pathNodes: 1024 } as const;
+
+/**
+ * Throws when `count` passes `max`. `state` reads "has" for a document that is being opened and
+ * "would have" for one that a command would add to.
+ */
+function refuseSize(
+  count: number,
+  max: number,
+  what: string,
+  scope: string,
+  state: 'has' | 'would have' = 'has',
+): void {
+  if (count > max)
+    throw new Error(
+      `The document ${state} ${count} ${what}. This app supports up to ${max} ${scope}.`,
+    );
+}
+
+/** Throws when a document, or one of its layers, holds more than the editors support. */
+function checkSize(elements: readonly Element[], state: 'has' | 'would have' = 'has'): void {
+  refuseSize(elements.length, LIMITS.layers, 'layers', 'layers in a document', state);
+  for (const element of elements) {
+    refuseSize(element.effects.length, LIMITS.effects, 'effects on one layer', 'effects on a layer', state);
+    refuseSize(element.animations.length, LIMITS.animations, 'animation tracks on one layer', 'animation tracks on a layer', state);
+    // The path of a path warp, or the outline of a stamp.
+    const path = element.type === 'text' ? element.warp.path : element.type === 'shape' ? element.path : null;
+    refuseSize(path?.commands.length ?? 0, LIMITS.pathNodes, 'nodes in one path', 'nodes in a path', state);
+  }
+}
+
+function checkEditBytes(doc: WordWarpDocument): void {
+  // The store stamps the edit with an ISO timestamp, even if the imported one was shorter.
+  checkDocumentBytes({ ...doc, meta: { ...doc.meta, modified: new Date().toISOString() } });
+}
+
 function validateNativeDocument(input: unknown): WordWarpDocument {
   let doc: WordWarpDocument;
   try {
@@ -287,8 +355,19 @@ function validateNativeDocument(input: unknown): WordWarpDocument {
     throw new Error(
       'Embedded asset documents are not supported by the current renderer.',
     );
+  checkSize(doc.elements);
+  checkDocumentBytes(doc);
   documentAnimationDuration(doc);
   return doc;
+}
+
+function checkDocumentBytes(doc: WordWarpDocument): void {
+  // A long name or id passes every check above, so bound the whole document as well.
+  const bytes = new TextEncoder().encode(JSON.stringify(doc)).byteLength;
+  if (bytes > MAX_DOCUMENT_BYTES)
+    throw new Error(
+      `This document takes ${(bytes / 1_000_000).toFixed(2)} MB. This app supports documents up to 1 MB.`,
+    );
 }
 function toBase64(bytes: Uint8Array): string {
   const chunks: string[] = [];
@@ -323,17 +402,10 @@ async function exportArtwork(
       const result = await renderPngOnSurface(doc, scale, () =>
         document.createElement('canvas'),
       );
-      const firstText = doc.elements.find((e) => e.type === 'text');
-      const name =
-        (firstText?.type === 'text' ? firstText.text : doc.name)
-          .trim()
-          .replace(/[^a-z0-9-_]+/gi, '-')
-          .replace(/^-+|-+$/g, '')
-          .slice(0, 60) || 'wordwarp';
       postToHost({
         type: 'export',
         id,
-        filename: name + '.png',
+        filename: exportFilename(doc, 'png'),
         mimeType: 'image/png',
         base64: toBase64(result.bytes),
         width: result.width,
@@ -399,7 +471,7 @@ function dispatch(value: unknown): void {
             if (e.type !== 'text') throw new Error('Select a text layer.');
             e.text = command.text;
           },
-          'native-text:' + selectedElementId,
+          'native-text:' + selection.id,
         );
         break;
       case 'setPreset': {
@@ -411,7 +483,7 @@ function dispatch(value: unknown): void {
             throw new Error('Select a text or stamp layer.');
           applyPresetToElement(e, preset, true);
           if (e.type === 'text') bundledFont(e);
-          if (e.effects[0]) presetIds.set(e.effects[0].id, preset.id);
+          rememberStyle(e, preset.id);
         });
         break;
       }
@@ -423,7 +495,7 @@ function dispatch(value: unknown): void {
             .document.elements.some((e) => e.id === command.elementId)
         )
           throw new Error('That layer no longer exists.');
-        selectedElementId = command.elementId;
+        selection.select(command.elementId);
         publish();
         break;
       case 'addText':
@@ -434,6 +506,13 @@ function dispatch(value: unknown): void {
           !STAMP_IDS.includes(command.stampId as (typeof STAMP_IDS)[number])
         )
           throw new Error('That stamp is unavailable.');
+        refuseSize(
+          doc.elements.length + 1,
+          LIMITS.layers,
+          'layers',
+          'layers in a document',
+          'would have',
+        );
         const e =
           command.type === 'addText'
             ? createDefaultTextElement()
@@ -448,10 +527,9 @@ function dispatch(value: unknown): void {
           e.transform.x = doc.canvas.width / 2;
           e.transform.y = doc.canvas.height / 2;
         }
-        selectedElementId = e.id;
         edit('Add ' + (e.type === 'text' ? 'text' : e.name), (draft) => {
           draft.elements.push(e);
-        });
+        }, undefined, () => selection.select(e.id));
         break;
       }
       case 'layer': {
@@ -462,22 +540,7 @@ function dispatch(value: unknown): void {
         if (source.locked && !['lock', 'visibility'].includes(command.action))
           throw new Error('Unlock this layer before editing it.');
         const copy =
-          command.action === 'duplicate' ? structuredClone(source) : null;
-        if (copy) {
-          copy.id = createId();
-          copy.name += ' copy';
-          copy.transform.x += 24;
-          copy.transform.y += 24;
-          copy.effects.forEach((e) => (e.id = createId()));
-          copy.animations.forEach((a) => (a.id = createId()));
-          selectedElementId = copy.id;
-        }
-        if (command.action === 'delete' && selectedElementId === source.id) {
-          const layers = store.getState().document.elements;
-          const index = layers.indexOf(source);
-          selectedElementId =
-            layers[index - 1]?.id ?? layers[index + 1]?.id ?? null;
-        }
+          command.action === 'duplicate' ? duplicateElement(source) : null;
         edit(label(command.action) + ' layer', (doc) => {
           const index = doc.elements.findIndex(
             (e) => e.id === command.elementId,
@@ -497,13 +560,29 @@ function dispatch(value: unknown): void {
                   ? 0
                   : index + (command.action === 'up' ? 1 : -1),
             );
+        }, undefined, () => {
+          if (copy) {
+            // The copy wears the same style; only the ids of its effects are new.
+            copy.effects.forEach((effect, index) => {
+              const style = presetIds.get(source.effects[index]!.id);
+              if (style) presetIds.set(effect.id, style);
+            });
+            selection.select(copy.id);
+          }
+          if (command.action === 'delete' && selection.id === source.id) {
+            const layers = store.getState().document.elements;
+            const index = layers.indexOf(source);
+            selection.select(
+              layers[index - 1]?.id ?? layers[index + 1]?.id ?? null,
+            );
+          }
         });
         break;
       }
       case 'setField': {
         const field = resolveInspectorField(
           store.getState().document,
-          selectedElementId,
+          selection.id,
           command.fieldId,
         );
         if (
@@ -516,7 +595,7 @@ function dispatch(value: unknown): void {
           (doc) =>
             applyInspectorValue(
               doc,
-              selectedElementId,
+              selection.id,
               command.fieldId,
               command.value,
             ),
@@ -528,13 +607,13 @@ function dispatch(value: unknown): void {
         if (
           resolveInspectorAction(
             store.getState().document,
-            selectedElementId,
+            selection.id,
             command.actionId,
           ).path[0] === 'elements'
         )
           editable(store.getState().document);
         edit('Edit inspector', (doc) =>
-          applyInspectorAction(doc, selectedElementId, command.actionId),
+          applyInspectorAction(doc, selection.id, command.actionId),
         );
         break;
       case 'effect':
@@ -547,6 +626,13 @@ function dispatch(value: unknown): void {
               )
             )
               throw new Error('That effect is unavailable.');
+            refuseSize(
+              e.effects.length + 1,
+              LIMITS.effects,
+              'effects on one layer',
+              'effects on a layer',
+              'would have',
+            );
             e.effects.push(
               structuredClone(
                 createEffect(command.kind as (typeof EFFECT_KINDS)[number]),
@@ -572,6 +658,13 @@ function dispatch(value: unknown): void {
               !animationKinds.includes(command.kind as AnimationTrack['kind'])
             )
               throw new Error('That animation is unavailable.');
+            refuseSize(
+              e.animations.length + 1,
+              LIMITS.animations,
+              'animation tracks on one layer',
+              'animation tracks on a layer',
+              'would have',
+            );
             e.animations.push(
               createNativeAnimation(command.kind as AnimationTrack['kind']),
             );
@@ -593,7 +686,7 @@ function dispatch(value: unknown): void {
             e.transform.x += command.dx;
             e.transform.y += command.dy;
           },
-          'nudge:' + selectedElementId,
+          'nudge:' + selection.id,
         );
         break;
       case 'undo':
@@ -619,11 +712,11 @@ function dispatch(value: unknown): void {
             : validateNativeDocument(command.document);
         stopPlayback();
         presetIds.clear();
-        selectedElementId = doc.elements[0]?.id ?? null;
+        selection.select(doc.elements[0]?.id ?? null);
         const presetId =
           command.type === 'newDocument' ? 'chrome-classic' : command.presetId;
-        if (presetId && getPreset(presetId) && doc.elements[0]?.effects[0])
-          presetIds.set(doc.elements[0].effects[0].id, presetId);
+        const first = doc.elements[0];
+        if (first && presetId && getPreset(presetId)) rememberStyle(first, presetId);
         store.getState().replaceDocument(doc);
         canvas.fit();
         postToHost({ type: 'restored', id: command.id });
@@ -668,7 +761,12 @@ function dispatch(value: unknown): void {
 }
 store.subscribe((current, previous) => {
   const changed = current.document !== previous.document;
-  if (changed) revision += 1;
+  if (changed) {
+    revision += 1;
+    // Undo or redo can remove the selected layer. The selection follows to the one in its
+    // place and back, as it does in the web editor.
+    selection.documentChanged(previous.document, current.document);
+  }
   // New and restored documents start at full resolution with empty history.
   const editing = changed && (current.past.length > 0 || current.future.length > 0);
   publish(android && editing ? 'editing' : 'full');

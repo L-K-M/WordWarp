@@ -55,6 +55,21 @@ export function mountCanvas(actions: CanvasActions) {
     },
   };
 }
+interface Point {
+  x: number;
+  y: number;
+}
+
+/**
+ * The pan that keeps a point fixed on screen while the artboard zooms by `ratio`.
+ *
+ * The artboard centre sits at `size / 2 + pan`. A point `offset` from that centre lands at
+ * `offset * ratio` after zooming, so the centre moves by the difference to hold it in place.
+ */
+function panAfterZoom(pan: Point, offset: Point, ratio: number): Point {
+  return { x: pan.x + offset.x * (1 - ratio), y: pan.y + offset.y * (1 - ratio) };
+}
+
 function NativeCanvas({
   state,
   actions,
@@ -76,7 +91,10 @@ function NativeCanvas({
   const gesture = useRef<{
     distance: number;
     zoom: number;
+    /** Midpoint of the two fingers where the pinch began, in client pixels. */
     center: { x: number; y: number };
+    /** That midpoint's distance from the artboard centre, so zooming keeps it fixed. */
+    offset: { x: number; y: number };
     pan: { x: number; y: number };
   } | null>(null);
   const panStart = useRef<{
@@ -86,12 +104,14 @@ function NativeCanvas({
   } | null>(null);
   const zoomRef = useRef(zoom);
   const panRef = useRef(pan);
+  const sizeRef = useRef(size);
   const callbacks = useRef(actions);
   useLayoutEffect(() => {
     zoomRef.current = zoom;
     panRef.current = pan;
+    sizeRef.current = size;
     callbacks.current = actions;
-  }, [zoom, pan, actions]);
+  }, [zoom, pan, size, actions]);
   useEffect(() => {
     const element = viewport.current;
     if (!element) return;
@@ -216,10 +236,22 @@ function NativeCanvas({
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
       if (event.ctrlKey || event.metaKey || event.altKey) {
+        const previous = zoomRef.current;
         const next = Math.max(
           0.05,
-          Math.min(8, zoomRef.current * Math.exp(-event.deltaY * 0.008)),
+          Math.min(8, previous * Math.exp(-event.deltaY * 0.008)),
         );
+        if (next === previous) return;
+        const rect = element.getBoundingClientRect();
+        const ratio = next / previous;
+        // Zoom about the pointer, as every canvas editor does: the canvas point under it
+        // stays there, instead of the view sliding toward the artboard centre.
+        setPan((old) => panAfterZoom(old, {
+          x: event.clientX - rect.left - (sizeRef.current.width / 2 + old.x),
+          y: event.clientY - rect.top - (sizeRef.current.height / 2 + old.y),
+        }, ratio));
+        // Wheel events outpace React, so the next one must read the zoom this one chose.
+        zoomRef.current = next;
         setZoom(next);
         callbacks.current.viewport(next);
       } else
@@ -240,10 +272,16 @@ function NativeCanvas({
     if (pointers.current.size >= 2) {
       panStart.current = null;
       const [a, b] = [...pointers.current.values()];
+      const center = { x: (a!.x + b!.x) / 2, y: (a!.y + b!.y) / 2 };
+      const rect = event.currentTarget.getBoundingClientRect();
       gesture.current = {
         distance: Math.hypot(a!.x - b!.x, a!.y - b!.y),
         zoom: zoomRef.current,
-        center: { x: (a!.x + b!.x) / 2, y: (a!.y + b!.y) / 2 },
+        center,
+        offset: {
+          x: center.x - (rect.left + size.width / 2 + panRef.current.x),
+          y: center.y - (rect.top + size.height / 2 + panRef.current.y),
+        },
         pan: panRef.current,
       };
       setPinching(true);
@@ -282,11 +320,15 @@ function NativeCanvas({
             Math.max(1, g.distance),
         ),
       );
+      // The fingers both spread and travel: follow their midpoint, and zoom about where
+      // that midpoint began so the canvas point between them stays between them.
+      const ratio = next / g.zoom;
+      const zoomed = panAfterZoom(g.pan, g.offset, ratio);
       setZoom(next);
       callbacks.current.viewport(next);
       setPan({
-        x: g.pan.x + (a!.x + b!.x) / 2 - g.center.x,
-        y: g.pan.y + (a!.y + b!.y) / 2 - g.center.y,
+        x: zoomed.x + (a!.x + b!.x) / 2 - g.center.x,
+        y: zoomed.y + (a!.y + b!.y) / 2 - g.center.y,
       });
       stop(event);
     } else if (panStart.current) {
@@ -360,6 +402,7 @@ function NativeCanvas({
             onTransformStart={actions.begin}
             onTransform={actions.transform}
             onTransformEnd={actions.end}
+            keyboardHelp="Arrow keys move the selected layer by one pixel; Shift plus arrow keys move ten."
             onRendered={(width, height) =>
               postToHost({
                 type: 'rendered',

@@ -1,31 +1,42 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from 'react';
 
 import { documentAnimationDuration, evaluateDocumentAtTime, hasEnabledAnimationTracks } from '../animation/evaluate';
 import { createEffect, EFFECT_KINDS, type EffectKind } from '../effects/defaults';
 import {
   MAX_GRADIENT_STOPS, MIN_GRADIENT_STOPS, toGradientPaint, toSolidPaint, withAddedStop, withRemovedStop,
 } from '../effects/paint-edit';
-import { downloadAnimation, exportAnimation } from '../export/animation';
+import { downloadAnimation, exportAnimation, isExportCancelled } from '../export/animation';
 import { exportErrorMessage } from '../export/errors';
 import { downloadPng, exportPng } from '../export/png';
-import { createDefaultDocument, createDefaultTextElement, createStampElement, STAMP_LABELS } from '../model/defaults';
+import { clampZoom, wheelPixels, wheelZoomFactor, zoomAroundPoint, type ViewportPan } from '../geometry/viewport';
+import { moveWarpHandle } from '../geometry/warp-handles';
 import { createId } from '../lib/id';
+import { duplicateElement } from '../model/duplicate';
+import { createDefaultDocument, createDefaultTextElement, createStampElement, STAMP_LABELS } from '../model/defaults';
 import {
   STAMP_GROUPS, STAMP_IDS, STAMP_IDS_BY_GROUP,
   type AnimationTrack, type Effect, type Gradient, type Paint, type Point, type Rgba, type ShapeElement, type StampId,
-  type TextElement, type Transform,
+  type TextElement, type Transform, type WordWarpDocument,
 } from '../model/types';
 import { parseDocument } from '../model/schema';
+import { applyGestureToBaseTransform } from '../geometry/gesture-transform';
 import { applyInspectorAction, applyInspectorValue, buildInspector, createNativeAnimation, nativeAnimationKinds, type InspectorValue } from '../native/inspector';
-import { InspectorFields, InspectorSectionControls, InspectorStackCard } from '../ui/InspectorControls';
+import { InspectorFields, InspectorNumberInput, InspectorSectionControls, InspectorStackCard } from '../ui/InspectorControls';
 import { stampAspect, stampOutline } from '../geometry/stamps';
 import { rgbaToCss } from '../render/color';
 import brandLogo from '../assets/brand/wordwarp-logo.png';
 import { startAutosave, type AutosaveController } from '../persistence/autosave';
-import { loadActiveDocument, saveDocument } from '../persistence/database';
+import {
+  addProject, deleteSavedProject, loadActiveDocument, loadSavedProject, saveDocument, setActiveProject,
+} from '../persistence/database';
+import { downloadProjectFile, readProjectFile } from '../persistence/project-file';
 import { applyPresetToElement, BUILT_IN_PRESETS } from '../presets/library';
+import { previewTextFor } from '../presets/preview-text';
+import {
+  filterPresetLibrary, pickSurprisePreset, readFavouriteIds, toggleFavouriteId, writeFavouriteIds,
+} from '../presets/discovery';
 import { PRESET_CATEGORY_TABS } from '../presets/types';
-import type { Preset, PresetCategory } from '../presets/types';
+import type { Preset, PresetFilter } from '../presets/types';
 import { buildShareUrl, decodeShareFragment } from '../share/url';
 import { subscribeToServiceWorkerUpdate, type ServiceWorkerUpdate } from '../service-worker-update';
 import { documentStore, useDocumentStore } from '../state/document-store';
@@ -33,12 +44,17 @@ import { PRESET_SIZE_LABELS, PRESET_SIZES, useEditorStore } from '../state/edito
 import { holdToast, resumeToast, useUiStore } from '../state/ui-store';
 import { type FontCatalogEntry } from '../text/fonts';
 import { DocumentCanvas, type GestureKind } from '../ui/DocumentCanvas';
+import { ExportCopyButton } from '../ui/ExportCopyButton';
 import { FontPicker } from '../ui/FontPicker';
+import { MotionTimeline } from '../ui/MotionTimeline';
 import { PresetPreview } from '../ui/PresetPreview';
+import { ProjectsDialog } from '../ui/ProjectsDialog';
 import { RackResizer } from '../ui/RackResizer';
+import { measureCanvasViewport, clampViewportPan } from '../ui/canvas-viewport';
 import { useKeyboardShortcuts } from './useKeyboardShortcuts';
 
 const presetCategories = PRESET_CATEGORY_TABS;
+const BUILT_IN_PRESET_IDS = new Set(BUILT_IN_PRESETS.map((preset) => preset.id));
 
 /** The side of the square viewBox a stamp's menu icon is drawn into. */
 const STAMP_ICON_BOX = 40;
@@ -64,42 +80,104 @@ const GESTURE_LABELS: Record<GestureKind, string> = {
 
 type ExportFormat = 'png' | 'apng' | 'gif';
 
+/**
+ * Store a zoom/pan change after keeping the artboard reachable in the live viewport.
+ *
+ * Wheel, pinch and toolbar zoom all go through here so they agree on limits and cannot leave
+ * the artboard panned completely off screen.
+ */
+function applyBoundedViewport(
+  viewport: HTMLElement | null,
+  wrap: HTMLElement | null,
+  nextZoom: number,
+  nextPan: ViewportPan,
+): void {
+  const zoom = clampZoom(nextZoom);
+  const metrics = viewport && wrap ? measureCanvasViewport(viewport, wrap) : null;
+  const pan = metrics ? clampViewportPan(nextPan, zoom, metrics) : nextPan;
+  const state = useEditorStore.getState();
+  if (state.zoom === zoom && state.pan.x === pan.x && state.pan.y === pan.y) return;
+  state.setZoomPan(zoom, pan);
+}
+
+function startEditorAutosave(): AutosaveController {
+  const { pushToast, dismissToast } = useUiStore.getState();
+  let autosaveToastId: string | null = null;
+  return startAutosave(
+    documentStore,
+    (error) => {
+      const message = error instanceof Error ? error.message : 'Autosave is unavailable';
+      if (autosaveToastId) dismissToast(autosaveToastId);
+      autosaveToastId = pushToast(message, 'error');
+    },
+    2000,
+    {
+      onSaved: () => {
+        if (autosaveToastId) dismissToast(autosaveToastId);
+        autosaveToastId = null;
+      },
+    },
+  );
+}
+
 export function App() {
-  const [isExporting, setIsExporting] = useState(false);
+  const [activeExport, setActiveExport] = useState<{ format: ExportFormat; scale: number } | null>(null);
+  const isExporting = activeExport !== null;
   const [inspectorTab, setInspectorTab] = useState<'object' | 'effects' | 'motion' | 'canvas'>('object');
   const [newAnimationKind, setNewAnimationKind] = useState<AnimationTrack['kind']>('pulse');
   const [expandedItem, setExpandedItem] = useState<string | null>(null);
   const [newEffectKind, setNewEffectKind] = useState<EffectKind>('stroke');
   const [stampMenuOpen, setStampMenuOpen] = useState(false);
+  const [projectsOpen, setProjectsOpen] = useState(false);
   const [presetQuery, setPresetQuery] = useState('');
-  const [presetCategory, setPresetCategory] = useState<PresetCategory | 'all'>('all');
+  const [presetCategory, setPresetCategory] = useState<PresetFilter>('all');
+  const [favouriteIds, setFavouriteIds] = useState<string[]>(() => readFavouriteIds(BUILT_IN_PRESET_IDS));
   const [exportFormat, setExportFormat] = useState<ExportFormat>('png');
   const [exportScale, setExportScale] = useState(2);
   const [exportProgress, setExportProgress] = useState(0);
+  const [exportPhase, setExportPhase] = useState<'rendering' | 'encoding' | null>(null);
   const [playRequested, setPlayRequested] = useState(false);
   const [animationTime, setAnimationTime] = useState(0);
   const [isHydrated, setIsHydrated] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [isStartingFresh, setIsStartingFresh] = useState(false);
   const [serviceWorkerUpdate, setServiceWorkerUpdate] = useState<ServiceWorkerUpdate | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
+  const [liveMessage, setLiveMessage] = useState('');
+  const [warpEditingFor, setWarpEditingFor] = useState<string | null>(null);
   const animationTimeRef = useRef(0);
+  const exportAbortRef = useRef<AbortController | null>(null);
+  const gestureStartRef = useRef<{ elementId: string; base: Transform; evaluated: Transform } | null>(null);
+  // A fresh document already wears Chrome Classic, so the first surprise should move away from it.
+  const lastPresetIdRef = useRef<string | null>('chrome-classic');
+  const nudgeAnnounceRef = useRef<number | null>(null);
+  const pendingNudgeRef = useRef<{ id: string; name: string } | null>(null);
   const autosaveRef = useRef<AutosaveController | null>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const pendingSearchFocus = useRef(false);
+  const starterPointerFocusRef = useRef(false);
   const stampButtonRef = useRef<HTMLButtonElement>(null);
+  const presetButtonRef = useRef<HTMLButtonElement>(null);
   const document = useDocumentStore((state) => state.document);
   const pastCount = useDocumentStore((state) => state.past.length);
   const futureCount = useDocumentStore((state) => state.future.length);
   const updateDocument = useDocumentStore((state) => state.updateDocument);
   const beginTransaction = useDocumentStore((state) => state.beginTransaction);
   const commitTransaction = useDocumentStore((state) => state.commitTransaction);
+  const cancelTransaction = useDocumentStore((state) => state.cancelTransaction);
   const replaceDocument = useDocumentStore((state) => state.replaceDocument);
   const undo = useDocumentStore((state) => state.undo);
   const redo = useDocumentStore((state) => state.redo);
   const selectedElementId = useEditorStore((state) => state.selectedElementId);
+  const starterTextId = useEditorStore((state) => state.starterTextId);
   const selectElement = useEditorStore((state) => state.selectElement);
+  const startWithDefaultDocument = useEditorStore((state) => state.startWithDefaultDocument);
+  const clearStarterText = useEditorStore((state) => state.clearStarterText);
   const zoom = useEditorStore((state) => state.zoom);
-  const setZoom = useEditorStore((state) => state.setZoom);
+  const pan = useEditorStore((state) => state.pan);
+  const setZoomPan = useEditorStore((state) => state.setZoomPan);
   const leftPanelOpen = useEditorStore((state) => state.leftPanelOpen);
   const rightPanelOpen = useEditorStore((state) => state.rightPanelOpen);
   const toggleLeftPanel = useEditorStore((state) => state.toggleLeftPanel);
@@ -128,24 +206,32 @@ export function App() {
           clearShareFragment();
           pushToast(error instanceof Error ? error.message : 'Could not read the share link', 'error');
         }
+        if (shared) {
+          try {
+            await addProject(shared);
+          } catch (error) {
+            // Keep the existing project editable if this browser has no room for another.
+            if (stopped) return;
+            shared = null;
+            pushToast(error instanceof Error ? error.message : 'Could not open the share link', 'error');
+          }
+          if (stopped) return;
+          clearShareFragment();
+        }
         const restored = shared ?? await loadActiveDocument();
         if (stopped) return;
         if (restored) {
           replaceDocument(restored);
           selectElement(restored.elements[0]?.id ?? null);
+          clearStarterText();
         }
-        if (shared) {
-          await saveDocument(shared);
-          if (stopped) return;
-          clearShareFragment();
-          pushToast('Opened a shared copy', 'success');
-        }
+        if (shared) pushToast('Opened a shared copy', 'success');
       } catch (error) {
         if (!stopped) setRestoreError(error instanceof Error ? error.message : 'Could not restore the document');
         return;
       }
       if (stopped) return;
-      autosaveRef.current = startAutosave(documentStore, () => pushToast('Autosave is unavailable', 'warning'));
+      autosaveRef.current = startEditorAutosave();
       setIsHydrated(true);
     })();
     return () => {
@@ -153,7 +239,7 @@ export function App() {
       autosaveRef.current?.stop();
       autosaveRef.current = null;
     };
-  }, [pushToast, replaceDocument, selectElement]);
+  }, [clearStarterText, pushToast, replaceDocument, selectElement]);
 
   useEffect(() => {
     if (!isHydrated) return;
@@ -173,10 +259,13 @@ export function App() {
         try {
           await autosaveRef.current?.flush();
           if (stopped) return;
+          await addProject(shared);
+          if (stopped) return;
+          autosaveRef.current?.stop();
           replaceDocument(shared);
           selectElement(shared.elements[0]?.id ?? null);
-          await saveDocument(shared);
-          if (stopped) return;
+          clearStarterText();
+          autosaveRef.current = startEditorAutosave();
           clearShareFragment();
           pushToast('Opened a shared copy', 'success');
         } catch (error) {
@@ -191,7 +280,7 @@ export function App() {
       stopped = true;
       window.removeEventListener('hashchange', importSharedDocument);
     };
-  }, [isHydrated, pushToast, replaceDocument, selectElement]);
+  }, [clearStarterText, isHydrated, pushToast, replaceDocument, selectElement]);
 
   useEffect(() => {
     const desktop = window.matchMedia('(min-width: 1051px)');
@@ -208,6 +297,85 @@ export function App() {
 
   useEffect(() => subscribeToServiceWorkerUpdate((update) => setServiceWorkerUpdate(() => update)), []);
 
+  // Wheel and trackpad gestures over the canvas viewport. Ctrl/Cmd + wheel is pinch-to-zoom on a
+  // trackpad (and Ctrl+wheel on a mouse), anchored at the pointer; plain wheel or two-finger scroll
+  // pans, with Shift turning a vertical wheel horizontal. Registered non-passive so the browser's
+  // own page zoom and scroll never run while the pointer is over the canvas.
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const onWheel = (event: WheelEvent) => {
+      const wrap = wrapRef.current;
+      if (!wrap) return;
+      const state = useEditorStore.getState();
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        if (event.deltaY === 0) return;
+        const pageSize = viewport.clientHeight || 800;
+        const nextZoom = clampZoom(state.zoom * wheelZoomFactor(event.deltaY, event.deltaMode, pageSize));
+        if (nextZoom === state.zoom) return;
+        const metrics = measureCanvasViewport(viewport, wrap);
+        if (!metrics) return;
+        const anchorX = event.clientX - metrics.centerX;
+        const anchorY = event.clientY - metrics.centerY;
+        applyBoundedViewport(
+          viewport,
+          wrap,
+          nextZoom,
+          zoomAroundPoint(state.pan, state.zoom, nextZoom, anchorX, anchorY),
+        );
+        return;
+      }
+      const horizontalOnly = event.shiftKey && event.deltaX === 0;
+      const dx = wheelPixels(
+        horizontalOnly ? event.deltaY : event.deltaX,
+        event.deltaMode,
+        viewport.clientWidth || 800,
+      );
+      const dy = horizontalOnly
+        ? 0
+        : wheelPixels(event.deltaY, event.deltaMode, viewport.clientHeight || 800);
+      if (dx === 0 && dy === 0) return;
+      event.preventDefault();
+      applyBoundedViewport(viewport, wrap, state.zoom, {
+        x: state.pan.x - dx,
+        y: state.pan.y - dy,
+      });
+    };
+    viewport.addEventListener('wheel', onWheel, { passive: false });
+    return () => viewport.removeEventListener('wheel', onWheel);
+  }, [isHydrated]);
+
+  // A window or panel resize can leave a panned artboard outside its new bounds; pull it back.
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    let frame: number | null = null;
+    const clamp = () => {
+      const wrap = wrapRef.current;
+      if (!wrap) return;
+      const state = useEditorStore.getState();
+      applyBoundedViewport(viewport, wrap, state.zoom, state.pan);
+    };
+    const schedule = () => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        clamp();
+      });
+    };
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
+    observer?.observe(viewport);
+    const wrap = wrapRef.current;
+    if (wrap) observer?.observe(wrap);
+    window.addEventListener('resize', schedule);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', schedule);
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [isHydrated]);
+
   const hasAnimations = hasEnabledAnimationTracks(document);
   // Derived rather than synchronised: when the last enabled track goes, playback stops on its own.
   // An effect writing the flag back instead would leave a window where the loop is still
@@ -220,6 +388,8 @@ export function App() {
     const pauseForReducedMotion = () => {
       if (!reducedMotion.matches) return false;
       setPlayRequested(false);
+      animationTimeRef.current = 0;
+      setAnimationTime(0);
       pushToast('Animation preview is paused by reduced-motion preferences', 'info');
       return true;
     };
@@ -262,6 +432,81 @@ export function App() {
   const selectedElement = document.elements.find((element) => element.id === selectedElementId);
   const selectedText = selectedElement?.type === 'text' ? selectedElement : null;
   const selectedShape = selectedElement?.type === 'shape' ? selectedElement : null;
+  const selectionStatus = selectedElement
+    ? `Selected ${selectedElement.name}, ${selectedElement.type === 'text' ? 'text' : 'stamp'} layer.`
+    : 'No layer selected.';
+
+  // Style cards sample the document's own word. Debounced so a typing burst renders one set of
+  // card thumbnails rather than one per keystroke; the selected text layer wins, then the first
+  // text layer, then the original "Ww" fallback.
+  const rawPreviewText = previewTextFor(document, selectedElementId);
+  const [previewText, setPreviewText] = useState(rawPreviewText);
+  useEffect(() => {
+    if (rawPreviewText === previewText) return;
+    const timer = setTimeout(() => setPreviewText(rawPreviewText), 180);
+    return () => clearTimeout(timer);
+  }, [previewText, rawPreviewText]);
+  const announce = (message: string) => {
+    pendingNudgeRef.current = null;
+    if (nudgeAnnounceRef.current !== null) {
+      window.clearTimeout(nudgeAnnounceRef.current);
+      nudgeAnnounceRef.current = null;
+    }
+    setLiveMessage(message);
+  };
+
+  const announcePendingNudge = () => {
+    const pending = pendingNudgeRef.current;
+    pendingNudgeRef.current = null;
+    if (!pending) return;
+    const latest = documentStore.getState().document.elements.find((element) => element.id === pending.id);
+    if (!latest) return;
+    setLiveMessage(`${pending.name} moved to ${Math.round(latest.transform.x)}, ${Math.round(latest.transform.y)}`);
+  };
+
+  const flushPendingNudge = () => {
+    if (nudgeAnnounceRef.current !== null) {
+      window.clearTimeout(nudgeAnnounceRef.current);
+      nudgeAnnounceRef.current = null;
+    }
+    announcePendingNudge();
+  };
+
+  const onNudgeKeyUp = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key.startsWith('Arrow')) flushPendingNudge();
+  });
+
+  useEffect(() => {
+    const releaseNudge = (event: KeyboardEvent) => onNudgeKeyUp(event);
+    window.addEventListener('keyup', releaseNudge);
+    return () => {
+      window.removeEventListener('keyup', releaseNudge);
+      if (nudgeAnnounceRef.current !== null) window.clearTimeout(nudgeAnnounceRef.current);
+    };
+  }, []);
+  const warpEditable = selectedText !== null && !selectedText.locked
+    && (selectedText.warp.kind === 'perspective' || selectedText.warp.kind === 'path' || selectedText.warp.kind === 'mesh');
+  const warpEditingActive = warpEditable && warpEditingFor === selectedElementId && !isPlaying;
+  const toggleWarpEditing = () => {
+    if (!selectedElementId || !warpEditable) return;
+    setWarpEditingFor((current) => current === selectedElementId ? null : selectedElementId);
+  };
+  const selectElementFromUi = (id: string | null) => {
+    if (id !== selectedElementId) setWarpEditingFor(null);
+    selectElement(id);
+  };
+
+  useEffect(() => {
+    if (!warpEditingActive) return;
+    const endWarpEditing = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setWarpEditingFor(null);
+    };
+    window.addEventListener('keydown', endWarpEditing, { capture: true });
+    return () => window.removeEventListener('keydown', endWarpEditing, { capture: true });
+  }, [warpEditingActive]);
 
   const inspectorSections = useMemo(() => buildInspector(document, selectedElementId), [document, selectedElementId]);
   const objectInspector = inspectorSections.find((section) => section.category === 'object');
@@ -309,6 +554,10 @@ export function App() {
         draft.elements.find((element) => element.id === selectedElement.id)!.animations.push(track);
         documentAnimationDuration(draft);
       });
+      if (!isPlaying) {
+        animationTimeRef.current = 0;
+        setAnimationTime(0);
+      }
       setExpandedItem(track.id);
     } catch (error) {
       pushToast(error instanceof Error ? error.message : 'This animation could not be added.', 'error');
@@ -323,33 +572,32 @@ export function App() {
       return;
     }
     if (document.elements[selectedIndex]?.locked) return;
+    const removedName = document.elements[selectedIndex]?.name ?? 'Layer';
     updateDocument('Delete element', (draft) => {
       const index = draft.elements.findIndex((element) => element.id === selectedElementId);
       if (index >= 0) draft.elements.splice(index, 1);
     });
     const next = document.elements[selectedIndex + 1] ?? document.elements[selectedIndex - 1];
     selectElement(next?.id ?? null);
+    announce(`Deleted ${removedName}`);
   };
 
   const duplicateSelected = () => {
     const source = document.elements.find((element) => element.id === selectedElementId);
     if (!source || source.locked) return;
-    const copy = structuredClone(source);
-    copy.id = createId();
-    copy.name = `${source.name} copy`;
-    copy.transform.x += 24;
-    copy.transform.y += 24;
-    copy.effects = copy.effects.map((effect) => ({ ...effect, id: createId() }));
-    copy.animations = copy.animations.map((track) => ({ ...track, id: createId() }));
+    const copy = duplicateElement(source);
     updateDocument('Duplicate element', (draft) => {
       const index = draft.elements.findIndex((element) => element.id === source.id);
       draft.elements.splice(index < 0 ? draft.elements.length : index + 1, 0, copy);
     });
     selectElement(copy.id);
+    announce(`Duplicated ${source.name}`);
   };
 
   const nudgeSelected = (dx: number, dy: number) => {
     if (!selectedElementId) return;
+    const moving = document.elements.find((candidate) => candidate.id === selectedElementId);
+    if (!moving || moving.locked) return;
     updateDocument('Nudge element', (draft) => {
       const element = draft.elements.find((candidate) => candidate.id === selectedElementId);
       if (element && !element.locked) {
@@ -357,6 +605,12 @@ export function App() {
         element.transform.y += dy;
       }
     }, `nudge:${selectedElementId}`);
+    pendingNudgeRef.current = { id: moving.id, name: moving.name };
+    if (nudgeAnnounceRef.current !== null) window.clearTimeout(nudgeAnnounceRef.current);
+    nudgeAnnounceRef.current = window.setTimeout(() => {
+      nudgeAnnounceRef.current = null;
+      announcePendingNudge();
+    }, 500);
   };
 
   const focusPresetSearch = () => {
@@ -382,22 +636,88 @@ export function App() {
     });
   };
 
+  const focusCanvas = () => window.document.getElementById('design-canvas')?.focus();
+  const handleUndo = () => {
+    const before = documentStore.getState().past.length;
+    undo();
+    if (documentStore.getState().past.length < before) announce('Undid last change');
+  };
+  const handleRedo = () => {
+    const before = documentStore.getState().future.length;
+    redo();
+    if (documentStore.getState().future.length < before) announce('Redid last change');
+  };
+
   useKeyboardShortcuts({
-    undo,
-    redo,
+    undo: handleUndo,
+    redo: handleRedo,
     remove: removeSelected,
     duplicate: duplicateSelected,
     deselect: () => selectElement(null),
     focusSearch: focusPresetSearch,
+    focusCanvas,
     nudge: nudgeSelected,
-  }, isHydrated && !isImporting && !isUpdating);
+  }, isHydrated && !isImporting && !isUpdating && !projectsOpen);
+
+  const focusTextEditor = (selectText: boolean) => {
+    let attempts = 0;
+    const tryFocus = () => {
+      const field = window.document.getElementById('element-content');
+      const visible = field instanceof HTMLTextAreaElement
+        && field.getClientRects().length > 0
+        && window.getComputedStyle(field).visibility !== 'hidden';
+      if (field instanceof HTMLTextAreaElement && visible) {
+        field.focus();
+        if (selectText) field.select();
+        return;
+      }
+      attempts += 1;
+      if (attempts < 12) {
+        requestAnimationFrame(tryFocus);
+        return;
+      }
+      if (!selectText) window.document.getElementById('inspector-panel')?.focus();
+    };
+    requestAnimationFrame(tryFocus);
+  };
+
+  const editTextElement = (id: string) => {
+    const element = document.elements.find((candidate) => candidate.id === id);
+    if (element?.type !== 'text') return;
+    selectElement(id);
+    setInspectorTab('object');
+    if (!rightPanelOpen) toggleRightPanel();
+    focusTextEditor(true);
+  };
+
+  const skipToEditor = () => {
+    if (inspectorTab !== 'object') setInspectorTab('object');
+    if (!rightPanelOpen) toggleRightPanel();
+    focusTextEditor(false);
+  };
+
+  const skipToCanvas = () => window.document.getElementById('design-canvas')?.focus();
+  const skipToExport = () => window.document.getElementById('export-button')?.focus();
+
+  /**
+   * A new text layer centred on whatever canvas size the document has, stepped down and right by
+   * 24 units per existing text layer and wrapped after eight steps so a long session of additions
+   * keeps landing inside the picture instead of walking off a 400px canvas.
+   */
+  const createPlacedTextLayer = () => {
+    const element = createDefaultTextElement();
+    const placed = document.elements.reduce((count, candidate) =>
+      count + (candidate.type === 'text' ? 1 : 0), 0);
+    const offset = (placed % 8) * 24;
+    element.name = 'New warp';
+    element.text = 'New warp';
+    element.transform.x = document.canvas.width / 2 + offset;
+    element.transform.y = document.canvas.height / 2 + offset;
+    return element;
+  };
 
   const addText = () => {
-    const element = createDefaultTextElement();
-    element.name = `Text ${document.elements.length + 1}`;
-    element.text = 'New warp';
-    element.transform.x += document.elements.length * 24;
-    element.transform.y += document.elements.length * 24;
+    const element = createPlacedTextLayer();
     updateDocument('Add text', (draft) => {
       draft.elements.push(element);
     });
@@ -567,6 +887,7 @@ export function App() {
 
   const updateText = (text: string) => {
     if (!selectedText) return;
+    if (selectedText.id === starterTextId) clearStarterText();
     updateDocument(
       'Edit text',
       (draft) => {
@@ -579,13 +900,65 @@ export function App() {
     );
   };
 
-  const applyPreset = (preset: Preset) => {
-    if (!selectedElement) return;
+  /**
+   * Returns whether the style was applied, so callers that pick styles programmatically can tell
+   * a refusal (locked layer, nothing styleable) from a successful restyle.
+   */
+  const applyPreset = (preset: Preset): boolean => {
+    if (selectedElement?.locked) {
+      pushToast('Unlock this layer before styling it', 'info');
+      return false;
+    }
+    // With nothing selected the style still has somewhere useful to go: the topmost visible,
+    // unlocked layer, or a fresh text layer in an empty document. Silently doing nothing left the
+    // 125-card rack looking broken after a click on empty canvas.
+    const fallback = [...document.elements].reverse().find((element) =>
+      (element.type === 'text' || element.type === 'shape') && element.visible && !element.locked);
+    const target = selectedElement ?? fallback ?? null;
+    if (!target && document.elements.some((element) => element.type === 'text' || element.type === 'shape')) {
+      pushToast('Select an unlocked layer to apply this style', 'info');
+      return false;
+    }
+    const created = target === null ? createPlacedTextLayer() : null;
     updateDocument(`Apply ${preset.name}`, (draft) => {
-      const element = draft.elements.find((candidate) => candidate.id === selectedElement.id);
-      if (element?.type !== 'text' && element?.type !== 'shape') return;
+      const element = target === null
+        ? created
+        : draft.elements.find((candidate) => candidate.id === target.id);
+      if (!element || (element.type !== 'text' && element.type !== 'shape')) return;
+      if (target === null) draft.elements.push(element);
       applyPresetToElement(element, preset);
     });
+    if (!isPlaying) {
+      animationTimeRef.current = 0;
+      setAnimationTime(0);
+    }
+    if (viewportMode !== 'desktop' && leftPanelOpen) {
+      toggleLeftPanel();
+      presetButtonRef.current?.focus();
+    }
+    const elementId = target?.id ?? created?.id;
+    if (elementId && elementId !== selectedElementId) selectElement(elementId);
+    lastPresetIdRef.current = preset.id;
+    return true;
+  };
+
+  const surpriseMe = () => {
+    const preset = pickSurprisePreset(BUILT_IN_PRESETS, lastPresetIdRef.current);
+    // applyPreset says itself why a style could not be applied.
+    if (preset && applyPreset(preset)) {
+      pushToast(`Surprise: ${preset.name}. Undo goes back to your last look.`, 'success');
+    }
+  };
+
+  const toggleFavourite = (presetId: string) => {
+    const next = toggleFavouriteId(favouriteIds, presetId);
+    setFavouriteIds(next);
+    writeFavouriteIds(next);
+  };
+
+  const clearPresetFilters = () => {
+    setPresetQuery('');
+    setPresetCategory('all');
   };
 
   /**
@@ -638,12 +1011,10 @@ export function App() {
       </section>
   );
 
-  const visiblePresets = BUILT_IN_PRESETS.filter((preset) => {
-    const categoryMatches = presetCategory === 'all' || preset.category === presetCategory;
-    const query = presetQuery.trim().toLocaleLowerCase();
-    const queryMatches = !query || `${preset.name} ${preset.tags.join(' ')}`.toLocaleLowerCase().includes(query);
-    return categoryMatches && queryMatches;
-  });
+  const visiblePresets = useMemo(
+    () => filterPresetLibrary(BUILT_IN_PRESETS, presetCategory, presetQuery, new Set(favouriteIds)),
+    [favouriteIds, presetCategory, presetQuery],
+  );
 
   const toggleEffect = (effectId: string) => {
     if (!selectedElement) return;
@@ -771,18 +1142,26 @@ export function App() {
 
   const handleExport = async () => {
     if (isExporting) return;
-    setIsExporting(true);
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
+    setActiveExport({ format: exportFormat, scale: exportScale });
     setExportProgress(0);
+    setExportPhase(exportFormat === 'png' ? null : 'rendering');
     try {
       if (exportFormat === 'png') {
         const result = await exportPng(document, exportScale);
         downloadPng(result);
-        pushToast(`Exported ${result.width} x ${result.height} transparent PNG`, 'success');
+        pushToast(
+          `Exported ${result.width} x ${result.height} ${document.canvas.background ? 'PNG with background' : 'transparent PNG'}`,
+          'success',
+        );
       } else {
         const result = await exportAnimation(document, {
           format: exportFormat,
           scale: exportScale,
           onProgress: setExportProgress,
+          onPhase: setExportPhase,
+          signal: controller.signal,
         });
         downloadAnimation(result);
         // A frame rate the budget lowered is still a successful export, but it is not the export
@@ -800,9 +1179,42 @@ export function App() {
         }
       }
     } catch (error) {
+      if (!isExportCancelled(error)) pushToast(exportErrorMessage(error), 'error');
+    } finally {
+      if (exportAbortRef.current === controller) exportAbortRef.current = null;
+      setActiveExport(null);
+      setExportProgress(0);
+      setExportPhase(null);
+    }
+  };
+
+  const cancelExport = () => {
+    exportAbortRef.current?.abort();
+  };
+
+  const handleScrub = (time: number) => {
+    if (isPlaying) setPlayRequested(false);
+    animationTimeRef.current = time;
+    setAnimationTime(time);
+  };
+
+  const handleExportFrame = async () => {
+    if (isExporting || !hasAnimations) return;
+    setActiveExport({ format: 'png', scale: exportScale });
+    setExportProgress(0);
+    try {
+      const frameDocument = evaluateDocumentAtTime(document, animationTime);
+      const seconds = animationTime * animationDuration;
+      const result = await exportPng(frameDocument, exportScale);
+      downloadPng({
+        ...result,
+        filename: result.filename.replace(/\.png$/i, `-${seconds.toFixed(1)}s.png`),
+      });
+      pushToast(`Exported frame at ${seconds.toFixed(1)} s`, 'success');
+    } catch (error) {
       pushToast(exportErrorMessage(error), 'error');
     } finally {
-      setIsExporting(false);
+      setActiveExport(null);
       setExportProgress(0);
     }
   };
@@ -830,14 +1242,26 @@ export function App() {
     }
   };
 
-  // Paused means frame zero, not wherever the loop happened to stop. The canvas is what a drag
-  // reads an element's starting transform from, and every track evaluates to the document's own
-  // values at zero -- so this is what stops a gesture on a paused bounce from writing the bounce's
-  // own offset back into the document as if the user had put it there.
-  const previewDocument = evaluateDocumentAtTime(document, isPlaying ? animationTime : 0);
+  // The canvas shows the scrubbed frame, including while paused so someone can edit any moment of
+  // the loop. Gestures solve in this preview space, so the transform handler maps their result
+  // back onto the document's own values instead of baking an animation's offset or scale into it.
+  const previewDocument = evaluateDocumentAtTime(document, hasAnimations ? animationTime : 0);
+  const completeViewportChange = (nextZoom: number, nextPan: ViewportPan) => {
+    applyBoundedViewport(viewportRef.current, wrapRef.current, nextZoom, nextPan);
+  };
+
+  const zoomAroundCentre = (nextZoom: number) => {
+    const state = useEditorStore.getState();
+    const zoomValue = clampZoom(nextZoom);
+    completeViewportChange(
+      zoomValue,
+      zoomAroundPoint(state.pan, state.zoom, zoomValue, 0, 0),
+    );
+  };
+
   const fitZoomToViewport = () => {
-    const viewport = window.document.querySelector('.canvas-viewport');
-    const wrap = window.document.querySelector<HTMLElement>('.artboard-wrap');
+    const viewport = viewportRef.current ?? window.document.querySelector('.canvas-viewport');
+    const wrap = wrapRef.current ?? window.document.querySelector<HTMLElement>('.artboard-wrap');
     if (!(viewport instanceof HTMLElement) || !wrap) return;
     // `offsetWidth` is a layout measurement and ignores the `transform: scale(zoom)` on the wrap,
     // so it is the unzoomed size directly. Measuring the transformed rect and dividing by `zoom`
@@ -853,8 +1277,111 @@ export function App() {
     // The result is the absolute zoom that fits, not a factor to apply to the current one.
     const scale = Math.min(availableWidth / wrap.offsetWidth, availableHeight / wrap.offsetHeight);
     if (!Number.isFinite(scale) || scale <= 0) return;
-    setZoom(scale);
+    setZoomPan(clampZoom(scale), { x: 0, y: 0 });
   };
+
+  const startFreshDocument = async () => {
+    if (isStartingFresh) return;
+    setIsStartingFresh(true);
+    const freshDocument = createDefaultDocument();
+    try {
+      // Persist the fresh document before leaving recovery, or a reload without an edit returns
+      // to the damaged active record and traps the editor on this screen.
+      await saveDocument(freshDocument);
+    } catch (error) {
+      setRestoreError(error instanceof Error ? error.message : 'Could not save a new document');
+      setIsStartingFresh(false);
+      return;
+    }
+    startWithDefaultDocument(freshDocument);
+    clearShareFragment();
+    autosaveRef.current?.stop();
+    autosaveRef.current = startEditorAutosave();
+    setIsStartingFresh(false);
+    setIsHydrated(true);
+    setRestoreError(null);
+  };
+
+  const activateDocument = (next: WordWarpDocument, isStarter = false) => {
+    autosaveRef.current?.stop();
+    if (isStarter) {
+      startWithDefaultDocument(next);
+    } else {
+      replaceDocument(next);
+      selectElement(next.elements[0]?.id ?? null);
+      clearStarterText();
+    }
+    clearShareFragment();
+    autosaveRef.current = startEditorAutosave();
+  };
+
+  const flushCurrentDocument = async () => {
+    await autosaveRef.current?.flush();
+  };
+
+  const renameProject = async (name: string) => {
+    const current = documentStore.getState().document;
+    if (name === current.name) return;
+    updateDocument('Rename project', (draft) => { draft.name = name; }, `project-name:${current.id}`);
+    await flushCurrentDocument();
+  };
+
+  const startNewProject = async () => {
+    await flushCurrentDocument();
+    const fresh = createDefaultDocument();
+    await addProject(fresh);
+    activateDocument(fresh, true);
+  };
+
+  const openProject = async (id: string) => {
+    await flushCurrentDocument();
+    const loaded = await loadSavedProject(id);
+    await setActiveProject(id);
+    activateDocument(loaded);
+  };
+
+  const duplicateProject = async (id: string) => {
+    await flushCurrentDocument();
+    const current = documentStore.getState().document;
+    const source = id === current.id ? structuredClone(current) : await loadSavedProject(id);
+    const now = new Date().toISOString();
+    const copy: WordWarpDocument = {
+      ...source,
+      id: createId(),
+      name: `${source.name} copy`,
+      meta: { ...source.meta, created: now, modified: now },
+    };
+    await addProject(copy);
+    activateDocument(copy);
+  };
+
+  const deleteProject = async (id: string) => {
+    // Never waits for the open project to save: with full storage that save fails, and deleting a
+    // project is how somebody makes room for it.
+    if (id !== documentStore.getState().document.id) {
+      await deleteSavedProject(id);
+      return;
+    }
+    const closing = autosaveRef.current;
+    await closing?.flush().catch(() => undefined);
+    const fresh = createDefaultDocument();
+    await saveDocument(fresh);
+    activateDocument(fresh, true);
+    // Stopping the old autosave tries a failed save once more. Without waiting for that attempt, it
+    // could bring the deleted project back.
+    await closing?.flush().catch(() => undefined);
+    await deleteSavedProject(id);
+    await setActiveProject(fresh.id);
+  };
+
+  const openProjectFile = async (file: File) => {
+    const loaded = await readProjectFile(file);
+    await flushCurrentDocument();
+    await addProject(loaded);
+    activateDocument(loaded);
+  };
+
+  const saveProjectFile = () => downloadProjectFile(documentStore.getState().document);
 
   if (restoreError) {
     return (
@@ -863,15 +1390,9 @@ export function App() {
         <p>{restoreError}</p>
         <div>
           <button className="orb orb-sm orb-aqua" type="button" onClick={() => window.location.reload()}>Retry</button>
-          <button className="orb orb-sm orb-lime" type="button" onClick={() => {
-            const freshDocument = createDefaultDocument();
-            replaceDocument(freshDocument);
-            selectElement(freshDocument.elements[0]?.id ?? null);
-            clearShareFragment();
-            autosaveRef.current = startAutosave(documentStore, () => pushToast('Autosave is unavailable', 'warning'));
-            setRestoreError(null);
-            setIsHydrated(true);
-          }}>Start a new document</button>
+          <button className="orb orb-sm orb-lime" type="button" disabled={isStartingFresh} onClick={() => void startFreshDocument()}>
+            {isStartingFresh ? 'Starting...' : 'Start a new document'}
+          </button>
         </div>
       </div>
     );
@@ -891,7 +1412,13 @@ export function App() {
         '--preset-size': `${PRESET_SIZES[presetSizeStep] ?? PRESET_SIZES[2]}px`,
       } as CSSProperties}
     >
+      <nav className="skip-links" aria-label="Skip links">
+        <a href="#element-content" onClick={(event) => { event.preventDefault(); skipToEditor(); }}>Skip to text editor</a>
+        <a href="#design-canvas" onClick={(event) => { event.preventDefault(); skipToCanvas(); }}>Skip to canvas</a>
+        <a href="#export-button" onClick={(event) => { event.preventDefault(); skipToExport(); }}>Skip to export</a>
+      </nav>
       <header className="topbar">
+        <h1 className="sr-only">WordWarp editor</h1>
         <button
           className="brand"
           type="button"
@@ -903,31 +1430,44 @@ export function App() {
           <img className="brand-logo" src={brandLogo} alt="" />
         </button>
 
-        <div className="history-actions" aria-label="History controls">
-          <button className="orb orb-sm orb-grape" type="button" onClick={undo} disabled={pastCount === 0} title="Undo (Ctrl+Z)">
+        <div className="history-actions" role="group" aria-label="History controls">
+          <button className="orb orb-sm orb-grape" type="button" onClick={handleUndo} disabled={pastCount === 0} title="Undo (Ctrl+Z)">
             Undo
           </button>
-          <button className="orb orb-sm orb-lime" type="button" onClick={redo} disabled={futureCount === 0} title="Redo (Ctrl+Shift+Z)">
+          <button className="orb orb-sm orb-lime" type="button" onClick={handleRedo} disabled={futureCount === 0} title="Redo (Ctrl+Shift+Z)">
             Redo
           </button>
         </div>
 
+        {/* The document's own actions share the first narrow row beside the history buttons.
+            Projects and file actions belong in this group too, not in the export cluster. */}
+        <div className="document-actions">
+          <button
+            className="orb orb-sm orb-grape projects-button"
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={projectsOpen}
+            onClick={() => setProjectsOpen(true)}
+          >Projects</button>
+          <button className="share-button orb orb-sm orb-aqua" type="button" onClick={() => void handleShare()}>Share</button>
+        </div>
+
         <div className="topbar-actions">
           <button
-            className="panel-toggle orb orb-sm orb-berry"
+            ref={presetButtonRef}
+            className="panel-toggle panel-toggle-presets orb orb-sm orb-berry"
             type="button"
             onClick={toggleLeftPanel}
             aria-expanded={leftPanelOpen}
             aria-controls="preset-panel"
           >Presets</button>
           <button
-            className="panel-toggle orb orb-sm orb-tangerine"
+            className="panel-toggle panel-toggle-inspector orb orb-sm orb-tangerine"
             type="button"
             onClick={toggleRightPanel}
             aria-expanded={rightPanelOpen}
             aria-controls="inspector-panel"
           >Inspect</button>
-          <button className="orb orb-sm orb-aqua" type="button" onClick={() => void handleShare()}>Share</button>
           <select
             className="export-format jelly-select"
             aria-label="Export format"
@@ -939,7 +1479,7 @@ export function App() {
             <option value="gif">GIF</option>
           </select>
           <select
-            className="export-format jelly-select"
+            className="export-format export-scale jelly-select"
             aria-label="Export resolution"
             value={exportScale}
             onChange={(event) => setExportScale(Number(event.target.value))}
@@ -949,9 +1489,23 @@ export function App() {
             <option value={3}>3x</option>
             <option value={4}>4x</option>
           </select>
-          <button className="export-button orb orb-lg orb-sun" type="button" onClick={() => void handleExport()} disabled={isExporting}>
-            {isExporting ? `${Math.round(exportProgress * 100)}%` : `Export ${exportFormat.toUpperCase()}`} <span aria-hidden="true">✦</span>
+          <button
+            className="export-button orb orb-lg orb-sun"
+            id="export-button"
+            type="button"
+            aria-label={isExporting ? undefined : `Export ${exportFormat.toUpperCase()}`}
+            onClick={() => void handleExport()}
+            disabled={isExporting}
+          >
+            {isExporting
+              ? activeExport.format === 'png'
+                ? 'Exporting…'
+                : exportPhase === 'encoding'
+                  ? 'Encoding…'
+                  : `${Math.round(exportProgress * 100)}%`
+              : <>Export <span className="export-format-name">{exportFormat.toUpperCase()}</span></>} <span className="export-star" aria-hidden="true">✦</span>
           </button>
+          <ExportCopyButton document={document} scale={exportScale} disabled={isExporting} onToast={pushToast} />
           <a className="licenses-link" href={`${import.meta.env.BASE_URL}licenses/index.html`} target="_blank" rel="noopener">Licenses</a>
         </div>
       </header>
@@ -960,7 +1514,17 @@ export function App() {
         <aside id="preset-panel" className="preset-panel" aria-label="Preset library">
           <div className="panel-heading">
             <span>STYLE RACK</span>
-            <span className="count">{String(visiblePresets.length).padStart(2, '0')}</span>
+            <span className="panel-heading-tools">
+              <button
+                className="orb orb-xs orb-sun surprise-button"
+                type="button"
+                onClick={surpriseMe}
+                title="Apply a random finished style. Undo brings the last look back."
+              >
+                <span aria-hidden="true">✦</span> Surprise me
+              </button>
+              <span className="count">{String(visiblePresets.length).padStart(2, '0')}</span>
+            </span>
           </div>
           <label className="search-field jelly-field-wrap">
             <span className="sr-only">Search presets</span>
@@ -973,12 +1537,13 @@ export function App() {
             />
             <kbd>/</kbd>
           </label>
-          <div className="preset-categories" aria-label="Preset categories">
+          <div className="preset-categories" role="group" aria-label="Preset categories">
             {presetCategories.map((category, index) => (
               <button
                 key={category.id}
                 type="button"
                 className={`bean bean-${index % BEAN_COLOR_COUNT} ${presetCategory === category.id ? 'active' : ''}`}
+                aria-pressed={presetCategory === category.id}
                 onClick={() => setPresetCategory(category.id)}
               >
                 {category.label}
@@ -1006,22 +1571,47 @@ export function App() {
             </span>
           </div>
           <div className="preset-grid">
-            {visiblePresets.map((preset) => (
-              <button
-                className="preset-card"
-                key={preset.name}
-                type="button"
-                onClick={() => applyPreset(preset)}
-              >
-                <PresetPreview key={preset.id} preset={preset} swatch={swatchGradient(preset.preview)} />
-                <span className="preset-meta">
-                  <strong>{preset.name}</strong>
-                  <small>{preset.category.toUpperCase()}{preset.animated ? ' / MOTION' : ''}</small>
-                </span>
-              </button>
-            ))}
+            {visiblePresets.map((preset) => {
+              const favourite = favouriteIds.includes(preset.id);
+              return (
+                <div className="preset-tile" key={preset.id}>
+                  <button
+                    className="preset-card"
+                    type="button"
+                    onClick={() => applyPreset(preset)}
+                  >
+                    <PresetPreview preset={preset} swatch={swatchGradient(preset.preview)} previewText={previewText} />
+                    <span className="preset-meta">
+                      <strong id={`preset-name-${preset.id}`}>{preset.name}</strong>
+                      <small>{preset.category.toUpperCase()}{preset.animated ? ' / MOTION' : ''}</small>
+                    </span>
+                  </button>
+                  <button
+                    className="preset-favourite"
+                    type="button"
+                    aria-pressed={favourite}
+                    aria-label={`Favourite: ${preset.name}`}
+                    title={favourite
+                      ? `Remove ${preset.name} from favourites`
+                      : `Add ${preset.name} to favourites`}
+                    onClick={() => toggleFavourite(preset.id)}
+                  >
+                    <span className="favourite-heart" aria-hidden="true">{favourite ? '♥' : '♡'}</span>
+                  </button>
+                </div>
+              );
+            })}
           </div>
-          {visiblePresets.length === 0 && <p className="foundation-note">No styles match this search.</p>}
+          {visiblePresets.length === 0 && (
+            <div className="foundation-note preset-empty">
+              {presetCategory === 'favourites' && !presetQuery.trim() ? (
+                <p>No favourites yet. Tap the heart on a style to keep it here.</p>
+              ) : <p>No styles match these filters.</p>}
+              <button className="orb orb-xs orb-aqua" type="button" onClick={clearPresetFilters}>
+                {presetCategory === 'favourites' && !presetQuery.trim() ? 'Show all styles' : 'Clear filters'}
+              </button>
+            </div>
+          )}
         </aside>
 
         {/* Only the three-column desktop layout has a rack edge to drag: below 1051px the rack is
@@ -1032,7 +1622,7 @@ export function App() {
 
         <main className="canvas-panel">
           <div className="canvas-toolbar">
-            <div className="tool-group" aria-label="Canvas tools">
+            <div className="tool-group" role="group" aria-label="Canvas tools">
               <button className="orb orb-xs orb-lime" type="button" onClick={addText}>Add Text</button>
               <button
                 ref={stampButtonRef}
@@ -1062,64 +1652,117 @@ export function App() {
                 ))}
               </div>
             )}
-            <span className="canvas-status">
-              {document.canvas.width} × {document.canvas.height} · {backgroundLabel(document.canvas.background)}
+            <span className="canvas-status" title={canvasStatusLabel(document.canvas)}>
+              {canvasStatusLabel(document.canvas)}
             </span>
           </div>
 
-          <div className="canvas-viewport">
-            <div className="canvas-rulers" aria-hidden="true">
-              <span>0</span><span>300</span><span>600</span><span>900</span><span>1200</span>
-            </div>
+          <div
+            className="canvas-viewport"
+            ref={viewportRef}
+            style={{ '--artboard-aspect': String(document.canvas.width / document.canvas.height) } as CSSProperties}
+          >
             <div
               className="artboard-wrap"
-              style={{ transform: `scale(${zoom})` }}
+              ref={wrapRef}
+              style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
             >
               <DocumentCanvas
                 document={previewDocument}
                 selectedElementId={selectedElementId}
                 zoom={zoom}
-                onSelect={selectElement}
+                pan={pan}
+                onViewportChange={completeViewportChange}
+                onTransformCancel={cancelTransaction}
+                warpEditing={warpEditingActive}
+                canEditWarp={warpEditable && !isPlaying}
+                inspectorOpen={rightPanelOpen}
+                onToggleWarpEditing={toggleWarpEditing}
+                onSelect={selectElementFromUi}
+                onAddText={addText}
                 onTransformStart={isPlaying ? undefined : (id, gesture) => {
+                  const baseElement = document.elements.find((candidate) => candidate.id === id);
+                  const evaluatedElement = previewDocument.elements.find((candidate) => candidate.id === id);
+                  gestureStartRef.current = baseElement && evaluatedElement
+                    ? {
+                      elementId: id,
+                      base: structuredClone(baseElement.transform),
+                      evaluated: structuredClone(evaluatedElement.transform),
+                    }
+                    : null;
                   beginTransaction(GESTURE_LABELS[gesture], `${gesture}:${id}`);
                 }}
                 onTransform={isPlaying ? undefined : (id, transform) => {
+                  const start = gestureStartRef.current;
+                  const mapped = start && start.elementId === id
+                    ? applyGestureToBaseTransform(start.base, start.evaluated, transform)
+                    : transform;
                   updateDocument('Transform element', (draft) => {
                     const element = draft.elements.find((candidate) => candidate.id === id);
-                    if (element && !element.locked) element.transform = transform;
+                    if (element && !element.locked) element.transform = mapped;
                   });
                 }}
-                onTransformEnd={isPlaying ? undefined : commitTransaction}
+                onTransformEnd={isPlaying ? undefined : () => {
+                  gestureStartRef.current = null;
+                  commitTransaction();
+                }}
+                onEditText={editTextElement}
+                onWarpStart={isPlaying ? undefined : (id, label) => {
+                  beginTransaction(label, `warp:${id}`);
+                }}
+                onWarp={isPlaying ? undefined : (id, handle, target) => {
+                  updateDocument('Edit warp', (draft) => {
+                    const element = draft.elements.find((candidate) => candidate.id === id);
+                    if (element?.type === 'text' && !element.locked) {
+                      element.warp = moveWarpHandle(element.warp, handle, target);
+                    }
+                  });
+                }}
+                onWarpEnd={isPlaying ? undefined : commitTransaction}
               />
             </div>
           </div>
 
-          <div className="zoom-strip">
-            <button className="orb orb-xs orb-aqua" type="button" onClick={fitZoomToViewport}>Fit</button>
-            <button className="orb orb-xs orb-grape" type="button" onClick={() => setZoom(1)}>100%</button>
-            <button className="orb orb-xs orb-berry" type="button" onClick={() => setZoom(zoom - 0.1)} aria-label="Zoom out">−</button>
-            <output className="jelly-pill">{Math.round(zoom * 100)}%</output>
-            <button className="orb orb-xs orb-berry" type="button" onClick={() => setZoom(zoom + 0.1)} aria-label="Zoom in">+</button>
-            <button
-              type="button"
-              className={`orb orb-xs orb-lime ${isPlaying ? 'playing' : ''}`}
-              disabled={!hasAnimations}
-              title={hasAnimations ? undefined : 'Add an animated preset to preview motion'}
-              onClick={() => {
-                // Pausing shows frame zero rather than freezing where the loop stopped, so that
-                // a drag always reads the document's own transform. Rewinding here keeps the
-                // resume honest too: playback restarts from the frame that is on screen.
-                if (isPlaying) animationTimeRef.current = 0;
-                setPlayRequested(!isPlaying);
-              }}
-              aria-pressed={isPlaying}
-            >
-              {isPlaying ? 'Pause' : 'Play'}
-            </button>
+          <div className="canvas-footer">
+            {hasAnimations && (
+              <MotionTimeline
+                duration={animationDuration}
+                time={animationTime}
+                onScrub={handleScrub}
+                onExportFrame={() => void handleExportFrame()}
+                exporting={isExporting}
+              />
+            )}
+            <div className="zoom-strip">
+              <button className="orb orb-xs orb-aqua" type="button" onClick={fitZoomToViewport}>Fit</button>
+              <button className="orb orb-xs orb-grape" type="button" onClick={() => setZoomPan(1, { x: 0, y: 0 })} title="Reset zoom">Reset</button>
+              <button className="orb orb-xs orb-berry" type="button" onClick={() => zoomAroundCentre(zoom - 0.1)} aria-label="Zoom out">−</button>
+              <output className="jelly-pill" aria-label={`Zoom ${Math.round(zoom * 100)}%`}>{Math.round(zoom * 100)}%</output>
+              <button className="orb orb-xs orb-berry" type="button" onClick={() => zoomAroundCentre(zoom + 0.1)} aria-label="Zoom in">+</button>
+              <button
+                type="button"
+                className={`orb orb-xs orb-lime ${isPlaying ? 'playing' : ''}`}
+                disabled={!hasAnimations}
+                title={hasAnimations ? undefined : 'Add an animated preset to preview motion'}
+                onClick={() => {
+                  // Pausing rewinds to frame zero, the document's own pose, and resuming starts
+                  // from the frame on screen. Scrubbed frames stay editable; the transform handler
+                  // maps each gesture back onto the document's own values.
+                  if (isPlaying) {
+                    animationTimeRef.current = 0;
+                    setAnimationTime(0);
+                  }
+                  setPlayRequested(!isPlaying);
+                }}
+                aria-pressed={isPlaying}
+              >
+                {isPlaying ? 'Pause' : 'Play'}
+              </button>
+            </div>
           </div>
         </main>
 
-        <aside id="inspector-panel" className="inspector-panel" aria-label="Inspector">
+        <aside id="inspector-panel" className="inspector-panel" aria-label="Inspector" tabIndex={-1}>
           <div className="panel-heading">
             <span>GOO CONTROLS</span>
             <span className="selection-dot" aria-hidden="true" />
@@ -1146,8 +1789,27 @@ export function App() {
                 <label>
                   <span>Content</span>
                   <textarea
+                    id="element-content"
                     className="jelly-field"
                     value={selectedText.text}
+                    onPointerDown={(event) => {
+                      starterPointerFocusRef.current = event.currentTarget !== event.currentTarget.ownerDocument.activeElement
+                        && selectedText.id === starterTextId
+                        && selectedText.text === 'WordWarp';
+                    }}
+                    onFocus={(event) => {
+                      if (selectedText.id !== starterTextId || selectedText.text !== 'WordWarp') return;
+                      event.currentTarget.select();
+                    }}
+                    onPointerUp={(event) => {
+                      if (!starterPointerFocusRef.current) return;
+                      starterPointerFocusRef.current = false;
+                      if (selectedText.id !== starterTextId || selectedText.text !== 'WordWarp') return;
+                      const target = event.currentTarget;
+                      requestAnimationFrame(() => {
+                        if (target.ownerDocument.activeElement === target && target.value === 'WordWarp') target.select();
+                      });
+                    }}
                     onChange={(event) => updateText(event.target.value)}
                     rows={3}
                   />
@@ -1173,17 +1835,17 @@ export function App() {
                 <div className="field-row">
                   <label>
                     <span>Size</span>
-                    <input
+                    <InspectorNumberInput
+                      key={selectedText.id}
                       className="jelly-field"
-                      type="number"
-                      min="8"
-                      max="600"
+                      min={8}
+                      max={600}
+                      step={1}
                       value={selectedText.layout.size}
-                      onChange={(event) => {
-                        const size = Number(event.target.value);
+                      onChange={(size) => {
                         updateDocument('Change text size', (draft) => {
                           const element = draft.elements.find((item) => item.id === selectedText.id);
-                          if (element?.type === 'text' && Number.isFinite(size)) element.layout.size = size;
+                          if (element?.type === 'text') element.layout.size = size;
                         }, `size:${selectedText.id}`);
                       }}
                     />
@@ -1212,6 +1874,21 @@ export function App() {
 
               <section className="inspector-section warp-section">
                 <h2>Warp <span>{selectedText.warp.kind.toUpperCase()}</span></h2>
+                {warpEditable && !isPlaying && (
+                  <button
+                    type="button"
+                    className={`orb orb-xs warp-edit-toggle ${warpEditingActive ? 'orb-sun active' : 'orb-aqua'}`}
+                    aria-pressed={warpEditingActive}
+                    onClick={toggleWarpEditing}
+                  >
+                    Edit warp
+                  </button>
+                )}
+                {(selectedText.warp.kind === 'perspective' || selectedText.warp.kind === 'path' || selectedText.warp.kind === 'mesh') && (
+                  <p className="foundation-note">
+                    Drag the yellow handles on the canvas, or type exact positions below.
+                  </p>
+                )}
                 <InspectorSectionControls section={objectInspector!.children!.find((section) => section.label === 'Warp')!} {...inspectorControls} />
               </section>
 
@@ -1291,8 +1968,12 @@ export function App() {
             </>
           ) : (
             <div className="no-selection">
-              <span>NO GOO SELECTED</span>
-              <p>Pick a text blob or a stamp on the canvas or in the layer strip to start squishing it.</p>
+              <span>Nothing selected</span>
+              <p>Select a layer on the canvas or in the layers strip, or start something new.</p>
+              <div className="no-selection-actions">
+                <button className="orb orb-xs orb-lime" type="button" onClick={addText}>Add Text</button>
+                <button className="orb orb-xs orb-aqua" type="button" onClick={() => focusPresetSearch()}>Browse styles</button>
+              </div>
             </div>
           )}
 
@@ -1386,26 +2067,30 @@ export function App() {
               <summary>Background paint</summary>
               <InspectorSectionControls section={canvasInspector.children!.find((section) => section.label === 'Background')!} {...inspectorControls} />
             </details>
+            <p className="inspector-hint canvas-licenses">
+              Works offline. <a href={`${import.meta.env.BASE_URL}licenses/index.html`} target="_blank" rel="noopener">Licenses and third-party notices</a>
+            </p>
           </section>
           </div>
         </aside>
       </div>
 
-      <footer className="layers-strip">
+      <section className="layers-strip" aria-label="Layers">
         <div className="layers-title">
           <span>FILM</span>
           <strong>{String(document.elements.length).padStart(2, '0')}</strong>
         </div>
-        <div className="layer-list">
+        <ul className="layer-list">
           {[...document.elements].reverse().map((element) => (
-            <div
+            <li
               className={`layer-item ${element.id === selectedElementId ? 'selected' : ''}`}
               key={element.id}
             >
               <button
                 className="layer-main"
                 type="button"
-                onClick={() => selectElement(element.id)}
+                aria-current={element.id === selectedElementId ? 'true' : undefined}
+                onClick={() => selectElementFromUi(element.id)}
               >
                 <span className="layer-kind">{element.type === 'text' ? 'T' : 'S'}</span>
                 <span>{element.name}</span>
@@ -1413,7 +2098,7 @@ export function App() {
               <button
                 className={`layer-visibility ${element.visible ? 'visible' : ''}`}
                 type="button"
-                aria-label={`${element.visible ? 'Hide' : 'Show'} ${element.name}`}
+                aria-label={`${element.name} visible`}
                 aria-pressed={element.visible}
                 title={element.visible ? 'Hide layer' : 'Show layer'}
                 onClick={() => {
@@ -1425,33 +2110,70 @@ export function App() {
               >
                 {element.visible ? 'ON' : 'OFF'}
               </button>
-            </div>
+            </li>
           ))}
-        </div>
-        <div className="layer-actions">
+        </ul>
+        <div className="layer-actions" role="group" aria-label="Layer actions">
           <button className="orb orb-xs orb-grape" type="button" onClick={() => moveSelectedLayer(-1)} disabled={!selectedElementId} aria-label="Move layer backward">BACK</button>
           <button className="orb orb-xs orb-grape" type="button" onClick={() => moveSelectedLayer(1)} disabled={!selectedElementId} aria-label="Move layer forward">FWD</button>
           <button className="orb orb-xs orb-aqua" type="button" onClick={duplicateSelected} disabled={!selectedElementId} aria-label="Duplicate selected layer" title="Duplicate (Ctrl+D)">DUP</button>
           <button className="orb orb-xs orb-lime" type="button" onClick={addText} aria-label="Add text layer">+</button>
           <button className="orb orb-xs orb-cherry" type="button" onClick={removeSelected} disabled={!selectedElementId} aria-label="Delete selected layer">DEL</button>
         </div>
-      </footer>
+      </section>
 
-      <div className="toast-region" role="status" aria-live="polite">
-        {toasts.map((toast) => (
-          <button
-            key={toast.id}
-            type="button"
-            className={`toast toast-${toast.tone}`}
-            onClick={() => dismissToast(toast.id)}
-            onMouseEnter={() => holdToast(toast.id)}
-            onMouseLeave={() => resumeToast(toast.id, toast.tone)}
-            onFocus={() => holdToast(toast.id)}
-            onBlur={() => resumeToast(toast.id, toast.tone)}
-          >
-            {toast.message}
-          </button>
-        ))}
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {selectionStatus}
+      </div>
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {liveMessage}
+      </div>
+      <div className="toast-region">
+        {isExporting && (
+          <div className="export-status">
+            <div className="export-status-header">
+              <strong>
+                {activeExport.format === 'png'
+                  ? 'Exporting PNG…'
+                  : exportPhase === 'encoding'
+                    ? `Encoding ${activeExport.format.toUpperCase()}…`
+                    : `Exporting ${activeExport.format.toUpperCase()} ${Math.round(exportProgress * 100)}%`}
+              </strong>
+              <span>{activeExport.scale}x</span>
+            </div>
+            <div
+              className={`export-status-bar${activeExport.format === 'png' ? ' indeterminate' : ''}`}
+              role="progressbar"
+              aria-label="Export progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={activeExport.format === 'png' ? undefined : Math.round(exportProgress * 100)}
+            >
+              <span style={activeExport.format === 'png' ? undefined : { width: `${Math.round(exportProgress * 100)}%` }} />
+            </div>
+            {activeExport.format !== 'png' && (
+              <button className="orb orb-xs orb-cherry" type="button" onClick={cancelExport}>Cancel export</button>
+            )}
+          </div>
+        )}
+        {toasts.length > 0 && (
+          <div className="toast-list" role="status" aria-live="polite">
+            {toasts.map((toast) => (
+              <button
+                key={toast.id}
+                type="button"
+                className={`toast toast-${toast.tone}`}
+                onClick={() => dismissToast(toast.id)}
+                onMouseEnter={() => holdToast(toast.id)}
+                onMouseLeave={() => resumeToast(toast.id, toast.tone)}
+                onFocus={() => holdToast(toast.id)}
+                onBlur={() => resumeToast(toast.id, toast.tone)}
+              >
+                {toast.message}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       {serviceWorkerUpdate && (
         <div className="update-banner" role="status">
@@ -1460,6 +2182,19 @@ export function App() {
             {isUpdating ? 'Saving...' : 'Save and reload'}
           </button>
         </div>
+      )}
+      {projectsOpen && (
+        <ProjectsDialog
+          document={document}
+          onClose={() => setProjectsOpen(false)}
+          onRename={renameProject}
+          onNewProject={startNewProject}
+          onOpenProject={openProject}
+          onDuplicateProject={duplicateProject}
+          onDeleteProject={deleteProject}
+          onSaveFile={saveProjectFile}
+          onOpenFile={openProjectFile}
+        />
       )}
     </div>
   );
@@ -1689,9 +2424,13 @@ function isActiveBackground(paint: Paint | null, hex: string): boolean {
 }
 
 function backgroundLabel(paint: Paint | null): string {
-  if (!paint) return 'TRANSPARENT GOO';
-  if (paint.kind === 'solid') return `${backgroundHex(paint).toUpperCase()} GROUND`;
-  return `${paint.kind.toUpperCase()} GROUND`;
+  if (!paint) return 'Transparent';
+  if (paint.kind === 'solid') return backgroundHex(paint).toUpperCase();
+  return paint.kind.charAt(0).toUpperCase() + paint.kind.slice(1);
+}
+
+function canvasStatusLabel(canvas: WordWarpDocument['canvas']): string {
+  return `${canvas.width} × ${canvas.height} · ${backgroundLabel(canvas.background)}`;
 }
 
 /**

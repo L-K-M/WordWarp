@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import { decode } from 'fast-png';
 import { deflateSync, strToU8 } from 'fflate';
 
-import { STAMP_IDS } from '../src/model/types';
+import { STAMP_IDS, type WordWarpDocument } from '../src/model/types';
 
 test('picks a bundled display font and still exports a PNG', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
@@ -27,6 +27,99 @@ test('picks a bundled display font and still exports a PNG', async ({ page }, te
   expect(download.suggestedFilename()).toMatch(/\.png$/);
 });
 
+test('first edit replaces the untouched starter text', async ({ page }, testInfo) => {
+  await page.goto('./');
+
+  if (testInfo.project.name.startsWith('mobile-')) {
+    await page.getByRole('button', { name: 'Inspect' }).tap();
+  }
+
+  const content = page.getByLabel('Content');
+  await expect(content).toHaveValue('WordWarp');
+  if (testInfo.project.name.startsWith('mobile-')) {
+    await content.tap();
+  } else {
+    await content.click();
+  }
+  await page.keyboard.type('Mia turns 7!');
+
+  await expect(content).toHaveValue('Mia turns 7!');
+});
+
+test('restored text that matches the starter copy keeps normal editing', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.goto('./');
+
+  const content = page.getByLabel('Content');
+  await content.click();
+  await page.keyboard.type('temporary');
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.type('WordWarp');
+  await page.waitForTimeout(2200);
+  await page.reload();
+
+  await expect(content).toHaveValue('WordWarp');
+  await content.click();
+  await expect.poll(async () => content.evaluate((field) => {
+    const textarea = field as HTMLTextAreaElement;
+    return textarea.selectionStart === textarea.selectionEnd;
+  })).toBe(true);
+  await page.keyboard.press('End');
+  await page.keyboard.type(' again');
+  await expect(content).toHaveValue('WordWarp again');
+});
+
+test('refuses fallback glyphs when a bundled font cannot load', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.addInitScript(() => {
+    class FailingFontFace {
+      load() {
+        return Promise.reject(new Error('Bundled font blocked for this test'));
+      }
+    }
+    window.FontFace = FailingFontFace as unknown as typeof FontFace;
+    Object.defineProperty(window, 'Worker', { configurable: true, value: undefined });
+  });
+  await page.goto('./');
+
+  const picker = page.getByRole('button', { name: /Font family/ });
+  await picker.click();
+  await page.getByRole('option', { name: 'Bungee' }).click();
+  await expect(picker).toContainText('Bungee');
+  await expect(page.locator('.font-warning')).toContainText('Bungee could not load');
+  await expect(page.locator('.font-warning')).toContainText('Using a fallback font');
+
+  await page.getByRole('button', { name: /Export PNG/ }).click();
+  await expect(page.locator('.toast-region')).toContainText(
+    'Export stopped because Bungee could not load. Reload the page and try again, or choose another font.',
+  );
+
+  await picker.click();
+  await page.getByRole('option', { name: 'Arial Black' }).click();
+  await expect(page.locator('.font-warning')).toHaveCount(0);
+});
+
+test('a fresh document after a damaged save keeps first-edit starter behavior', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.addInitScript(() => {
+    localStorage.setItem('wordwarp:document', JSON.stringify({ broken: true }));
+  });
+  await page.goto('./');
+
+  await expect(page.getByText('Could not restore your saved document')).toBeVisible();
+  await page.getByRole('button', { name: 'Start a new document' }).click();
+
+  const content = page.getByLabel('Content');
+  await expect(content).toHaveValue('WordWarp');
+  await content.click();
+  await expect.poll(async () => content.evaluate((field) => {
+    const textarea = field as HTMLTextAreaElement;
+    return { start: textarea.selectionStart, end: textarea.selectionEnd };
+  })).toEqual({ start: 0, end: 'WordWarp'.length });
+  await page.keyboard.type('Mia turns 7!');
+  await expect(content).toHaveValue('Mia turns 7!');
+});
+
 test('edits text, applies a preset, and exports transparent PNG', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
   await page.goto('./');
@@ -34,7 +127,7 @@ test('edits text, applies a preset, and exports transparent PNG', async ({ page 
 
   const content = page.getByLabel('Content');
   await content.fill('Chrome test');
-  await page.getByRole('button', { name: 'Gold Bar' }).click();
+  await page.locator('.preset-card', { hasText: 'Gold Bar' }).click();
   await expect(page.locator('canvas')).toBeVisible();
   await expect(page.locator('.layer-main').filter({ hasText: 'Chrome test' })).toBeVisible();
 
@@ -52,6 +145,45 @@ test('edits text, applies a preset, and exports transparent PNG', async ({ page 
   await page.waitForTimeout(2200);
   await page.reload();
   await expect(page.getByLabel('Content')).toHaveValue('Chrome test');
+});
+
+test('keeps incomplete size edits out of the autosaved document', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.goto('./');
+  const size = page.getByRole('spinbutton', { name: 'Size', exact: true });
+  await size.fill('');
+  await size.pressSequentially('48');
+  await size.fill('-12');
+  await page.getByLabel('Content').fill('Recovered text');
+
+  // Wait for the edited text to reach storage before reloading the page.
+  await expect.poll(() => page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('wordwarp');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(new Error(request.error?.message));
+    });
+    try {
+      const request = db.transaction('documents').objectStore('documents').getAll();
+      return await new Promise<boolean>((resolve, reject) => {
+        request.onsuccess = () => resolve((request.result as WordWarpDocument[]).some((doc) =>
+          doc.elements.some((element) =>
+            element.type === 'text' && element.text === 'Recovered text' && element.layout.size === 48),
+        ));
+        request.onerror = () => reject(new Error(request.error?.message));
+      });
+    } finally {
+      db.close();
+    }
+  })).toBe(true);
+  await page.reload();
+  await expect(page.getByLabel('Content')).toHaveValue('Recovered text');
+  await expect(size).toHaveValue('48');
+  for (const invalid of ['', '0', '601']) {
+    await size.fill(invalid);
+    await size.blur();
+    await expect(size).toHaveValue('48');
+  }
 });
 
 test('places a stamp, styles it from the rack, and exports it over a background', async ({ page }, testInfo) => {
@@ -78,7 +210,7 @@ test('places a stamp, styles it from the rack, and exports it over a background'
   // frame should now be the full canvas rather than a tight crop around the content.
   await page.getByRole('tab', { name: 'Canvas', exact: true }).click();
   await page.locator('.background-swatch', { hasText: 'Violet' }).click();
-  await expect(page.locator('.canvas-status')).toContainText('GROUND');
+  await expect(page.locator('.canvas-status')).toContainText('#5B5BD6');
 
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: /Export PNG/ }).click();
@@ -230,6 +362,152 @@ test('outlines the element box itself rather than a rectangle around it', async 
   for (const corner of ['nw', 'ne', 'se', 'sw']) {
     await expect(overlay.locator(`[data-handle="${corner}"]`)).toHaveCount(1);
   }
+});
+
+test('edits perspective and path warps with yellow canvas handles', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('./');
+  const object = page.getByRole('tabpanel', { name: 'Object', exact: true });
+  await object.getByLabel('Warp type', { exact: true }).selectOption('perspective');
+  await expect(page.locator('.warp-handle')).toHaveCount(0);
+  await expect(page.locator('[data-handle="nw"]')).toHaveCount(1);
+  const canvasEdit = page.locator('.warp-edit-button');
+  const inspectorEdit = object.getByRole('button', { name: 'Edit warp', exact: true });
+  await expect(canvasEdit).toHaveCount(0);
+  await expect(inspectorEdit).toBeVisible();
+  await inspectorEdit.click();
+  await expect(canvasEdit).toContainText('Done');
+  await expect(canvasEdit).not.toHaveAttribute('aria-pressed');
+  await expect(page.locator('.warp-handle')).toHaveCount(4);
+  await expect(page.locator('[data-handle="nw"]')).toHaveCount(0);
+  await expect(page.locator('[data-handle="rotate"]')).toHaveCount(1);
+
+  const topLeftX = object.getByLabel('Top left X', { exact: true });
+  await expect(topLeftX).toHaveValue('0');
+  const corner = page.locator('[data-warp-handle="corner-0"]');
+  const cornerBox = (await corner.boundingBox())!;
+  const centerX = cornerBox.x + cornerBox.width / 2;
+  const centerY = cornerBox.y + cornerBox.height / 2;
+  const grabX = centerX + 6;
+  const grabY = centerY + 6;
+  const reachable = await page.evaluate(([x, y]) => {
+    const hit = document.elementFromPoint(x, y);
+    return Boolean(hit?.closest('[data-warp-handle="corner-0"]'));
+  }, [centerX, centerY]);
+  expect(reachable).toBe(true);
+
+  // Pressing the edge of a handle and releasing without moving must not jump it or add history.
+  await page.mouse.move(grabX, grabY);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(topLeftX).toHaveValue('0');
+  // The only history before this was changing the warp type; one Undo must go back past that
+  // rather than consuming a no-op handle entry.
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(object.getByLabel('Warp type', { exact: true })).toHaveValue('none');
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(object.getByLabel('Warp type', { exact: true })).toHaveValue('perspective');
+
+  await page.mouse.move(grabX, grabY);
+  await page.mouse.down();
+  await page.mouse.move(grabX + 50, grabY - 25, { steps: 8 });
+  await page.mouse.up();
+  await expect(topLeftX).not.toHaveValue('0');
+  const draggedFromEdge = Number(await topLeftX.inputValue());
+  await expect(page.locator('.render-error')).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(topLeftX).toHaveValue('0');
+
+  // Grabbing the exact centre gives the same warp value for the same pointer travel: the grab
+  // offset is kept instead of snapping the handle under the pointer on the first move.
+  await page.mouse.move(centerX, centerY);
+  await page.mouse.down();
+  await page.mouse.move(centerX + 50, centerY - 25, { steps: 8 });
+  await page.mouse.up();
+  const draggedFromCentre = Number(await topLeftX.inputValue());
+  expect(Math.abs(draggedFromCentre - draggedFromEdge)).toBeLessThan(0.02);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(topLeftX).toHaveValue('0');
+
+  await object.getByLabel('Warp type', { exact: true }).selectOption('path');
+  await expect(page.locator('.warp-handle')).toHaveCount(4);
+  const control = page.locator('[data-warp-handle="control1-1"]');
+  const before = (await control.boundingBox())!;
+  await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(before.x + before.width / 2 + 32, before.y + before.height / 2 + 18, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => (await control.boundingBox())!.x).toBeGreaterThan(before.x + 20);
+  await expect(page.locator('.render-error')).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(async () => Math.round((await control.boundingBox())!.x)).toBe(Math.round(before.x));
+
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.warp-handle')).toHaveCount(0);
+  await expect(inspectorEdit).toHaveAttribute('aria-pressed', 'false');
+  await expect(canvasEdit).toHaveCount(0);
+  await expect(page.locator('[data-handle="nw"]')).toHaveCount(1);
+
+  // Clicking beside the text ends warp editing too, leaving the usual canvas.
+  await inspectorEdit.click();
+  await expect(page.locator('.warp-handle')).toHaveCount(4);
+  const canvasBox = (await page.locator('canvas').boundingBox())!;
+  await page.mouse.click(canvasBox.x + 6, canvasBox.y + canvasBox.height - 6);
+  await expect(page.locator('.warp-handle')).toHaveCount(0);
+  await expect(canvasEdit).toHaveCount(0);
+});
+
+test('keeps the canvas warp button screen-sized at 50% and 200% zoom', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('./');
+  const object = page.getByRole('tabpanel', { name: 'Object', exact: true });
+  await object.getByLabel('Warp type', { exact: true }).selectOption('perspective');
+  await object.getByRole('button', { name: 'Edit warp', exact: true }).click();
+  const button = page.locator('.warp-edit-button');
+  await expect(button).toContainText('Done');
+  const at100 = (await button.boundingBox())!;
+  for (let step = 0; step < 5; step += 1) await page.getByRole('button', { name: 'Zoom out' }).click();
+  await expect(page.locator('.zoom-strip output')).toHaveText('50%');
+  await page.waitForTimeout(220);
+  const at50 = (await button.boundingBox())!;
+  expect(Math.abs(at50.width - at100.width)).toBeLessThan(2);
+  expect(Math.abs(at50.height - at100.height)).toBeLessThan(2);
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
+  for (let step = 0; step < 10; step += 1) await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(page.locator('.zoom-strip output')).toHaveText('200%');
+  await page.waitForTimeout(220);
+  const at200 = (await button.boundingBox())!;
+  expect(Math.abs(at200.width - at100.width)).toBeLessThan(2);
+  expect(Math.abs(at200.height - at100.height)).toBeLessThan(2);
+});
+
+test('shows the canvas warp button only while the inspector is closed or editing', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('./');
+  const inspect = page.getByRole('button', { name: 'Inspect', exact: true });
+  await inspect.click();
+  const object = page.getByRole('tabpanel', { name: 'Object', exact: true });
+  await object.getByLabel('Warp type', { exact: true }).selectOption('perspective');
+  const canvasButton = page.locator('.warp-edit-button');
+  await expect(canvasButton).toHaveCount(0);
+  await inspect.click();
+  await expect(canvasButton).toContainText('Edit warp');
+  await expect(canvasButton).not.toHaveAttribute('aria-pressed');
+  await canvasButton.click();
+  await expect(canvasButton).toContainText('Done');
+  await expect(canvasButton).not.toHaveAttribute('aria-pressed');
+  await inspect.click();
+  await expect(canvasButton).toContainText('Done');
+  await expect(canvasButton).not.toHaveAttribute('aria-pressed');
+  await inspect.click();
+  await expect(canvasButton).toContainText('Done');
+  await canvasButton.click();
+  await expect(canvasButton).toContainText('Edit warp');
+  await inspect.click();
+  await expect(canvasButton).toHaveCount(0);
 });
 
 test('resizes, slants and rotates the selection from its handles', async ({ page }, testInfo) => {
@@ -441,6 +719,134 @@ test('starts mobile panels closed and exposes touch-sized controls', async ({ pa
   await expect(page.locator('.layers-strip')).toBeVisible();
 });
 
+test('mobile panels replace each other and applying a style reveals the canvas', async ({ page }, testInfo) => {
+  test.skip(!testInfo.project.name.startsWith('mobile-'));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('./');
+
+  const inspector = page.getByLabel('Inspector');
+  const presets = page.getByLabel('Preset library');
+  const inspectToggle = page.getByRole('button', { name: 'Inspect' });
+  const presetToggle = page.getByRole('button', { name: 'Presets' });
+
+  await inspectToggle.click();
+  await expect(inspector).toBeVisible();
+  await presetToggle.click();
+  await expect(presets).toBeVisible();
+  await expect(inspector).not.toBeVisible();
+
+  await page.locator('.preset-card').first().click();
+  await expect(presets).not.toBeVisible();
+  await expect(presetToggle).toBeFocused();
+});
+
+test('tablet panels replace each other and applying a style reveals the canvas', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.goto('./');
+
+  const inspector = page.getByLabel('Inspector');
+  const presets = page.getByLabel('Preset library');
+  const presetToggle = page.getByRole('button', { name: 'Presets' });
+
+  await expect(inspector).toBeVisible();
+  await presetToggle.click();
+  await expect(presets).toBeVisible();
+  await expect(inspector).not.toBeVisible();
+
+  await page.locator('.preset-card').first().click();
+  await expect(presets).not.toBeVisible();
+  await expect(inspector).not.toBeVisible();
+  await expect(presetToggle).toBeFocused();
+});
+
+test('keeps a layer selected after Undo removes it, and selects it again after Redo', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.goto('./');
+  const selected = page.locator('.layer-item.selected');
+  await expect(selected).toContainText('WordWarp');
+  const deleteButton = page.getByRole('button', { name: 'Delete selected layer' });
+
+  await page.getByRole('button', { name: 'Duplicate selected layer' }).click();
+  await expect(selected).toContainText('copy');
+  await page.keyboard.press('Control+z');
+  // The layer the copy was made from takes over, so the inspector and the layer buttons act on it.
+  await expect(selected).toContainText('WordWarp');
+  await expect(selected).not.toContainText('copy');
+  await expect(page.getByText('NO GOO SELECTED')).toHaveCount(0);
+  await page.keyboard.press('Control+Shift+z');
+  // Redo restores the state before the Undo, the selection included.
+  await expect(selected).toContainText('copy');
+
+  await page.getByRole('button', { name: 'Add text layer' }).click();
+  await expect(selected).toContainText('New warp');
+  await page.keyboard.press('Control+z');
+  await expect(selected).toContainText('copy');
+  // The buttons never point at a layer that is gone: Delete removes the copy, not nothing.
+  await deleteButton.click();
+  await expect(page.locator('.layer-item')).toHaveCount(1);
+  await expect(selected).toContainText('WordWarp');
+});
+
+test('tablet canvas keeps its grid column and free edge as panels open and close', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+
+  for (const viewport of [
+    { width: 1024, height: 768 },
+    { width: 800, height: 1100 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto('./');
+    await expect(page.locator('.canvas-panel')).toBeVisible();
+
+    const measure = async () => page.evaluate(() => {
+      const rectangle = (selector: string) => {
+        const element = document.querySelector(selector);
+        if (!element) throw new Error(`Missing ${selector}`);
+        return element.getBoundingClientRect();
+      };
+      const canvas = rectangle('.canvas-panel');
+      const inspector = rectangle('.inspector-panel');
+      const rack = rectangle('.preset-panel');
+      const artboard = rectangle('.artboard');
+      return {
+        canvasLeft: canvas.left,
+        canvasRight: canvas.right,
+        inspectorWidth: inspector.width,
+        inspectorLeft: inspector.left,
+        rackRight: rack.right,
+        artboardLeft: artboard.left,
+        artboardRight: artboard.right,
+        artboardWidth: artboard.width,
+      };
+    });
+
+    let geometry = await measure();
+    expect(geometry.inspectorWidth).toBe(352);
+    expect(Math.abs(geometry.canvasRight - geometry.inspectorLeft)).toBeLessThan(1);
+
+    await page.getByRole('button', { name: 'Presets' }).click();
+    geometry = await measure();
+    expect(geometry.inspectorWidth).toBe(0);
+    expect(Math.abs(geometry.canvasRight - viewport.width)).toBeLessThan(1);
+
+    if (viewport.width === 1024) {
+      const rightOfRack = Math.max(0, geometry.artboardRight - Math.max(geometry.rackRight, geometry.artboardLeft));
+      expect(rightOfRack / geometry.artboardWidth).toBeGreaterThanOrEqual(0.5);
+    }
+
+    await page.getByRole('button', { name: 'Inspect' }).click();
+    geometry = await measure();
+    expect(geometry.inspectorWidth).toBe(352);
+    expect(Math.abs(geometry.canvasRight - geometry.inspectorLeft)).toBeLessThan(1);
+
+    await page.getByRole('button', { name: 'Inspect' }).click();
+    geometry = await measure();
+    expect(geometry.inspectorWidth).toBe(0);
+    expect(Math.abs(geometry.canvasRight - viewport.width)).toBeLessThan(1);
+  }
+});
+
 test('ignores canvas shortcuts on a focused button while preserving undo and redo', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
   await page.goto('./');
@@ -510,7 +916,7 @@ test('exports APNG and GIF through the animation worker', async ({ page }, testI
   await page.goto('./');
   await page.getByLabel('Content').fill('A');
   await page.getByRole('spinbutton', { name: 'Size' }).fill('48');
-  await page.getByRole('button', { name: 'Glitter Text' }).click();
+  await page.locator('.preset-card', { hasText: 'Glitter Text' }).click();
 
   await page.getByLabel('Export format').selectOption('apng');
   let downloadPromise = page.waitForEvent('download');
@@ -623,6 +1029,42 @@ test('uses the configured PWA base path', async ({ page }, testInfo) => {
   expect(scope).toBe(expectedUrl);
 });
 
+test('ships raster app icons for home screens and launchers that skip SVG', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.goto('./');
+
+  // iOS takes the home screen icon from this link and needs a PNG there, one square picture
+  // without transparency, since the system rounds the corners itself.
+  const touch = await page.evaluate(async () => {
+    const link = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+    if (!link) return null;
+    const response = await fetch(link.href);
+    return { href: link.href, type: response.headers.get('content-type'), bytes: [...new Uint8Array(await response.arrayBuffer())] };
+  });
+  expect(touch?.type).toBe('image/png');
+  expect(touch?.href).toBe(new URL('./apple-touch-icon.png', page.url()).href);
+  const touchImage = decode(Buffer.from(touch?.bytes ?? []));
+  expect([touchImage.width, touchImage.height]).toEqual([180, 180]);
+  expect(touchImage.channels).toBe(3);
+
+  // The manifest keeps its SVG icons and adds 192 px and 512 px PNGs beside them.
+  const icons = await page.evaluate(async () => {
+    const response = await fetch(document.querySelector<HTMLLinkElement>('link[rel="manifest"]')!.href);
+    return (await response.json() as { icons: { src: string; sizes: string; type: string }[] }).icons;
+  });
+  expect(icons.some((icon) => icon.sizes === 'any' && icon.type === 'image/svg+xml')).toBe(true);
+  // Each entry is resolved against the page, as a browser does, so the check holds under any
+  // base path.
+  for (const size of [192, 512]) {
+    const icon = icons.find((candidate) => candidate.type === 'image/png' && candidate.sizes === `${size}x${size}`);
+    expect(icon && new URL(icon.src, page.url()).pathname).toBe(new URL(`./wordwarp-icon-${size}.png`, page.url()).pathname);
+    const response = await page.request.get(new URL(icon?.src ?? '', page.url()).href);
+    expect(response.headers()['content-type']).toBe('image/png');
+    const image = decode(await response.body());
+    expect([image.width, image.height]).toEqual([size, size]);
+  }
+});
+
 test('style library scrolls to every preset and previews the real render', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -669,7 +1111,8 @@ test('style library scrolls to every preset and previews the real render', async
 
 test('the style rack opens three across and resizes by pointer and keyboard', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
-  await page.setViewportSize({ width: 1600, height: 900 });
+  // Wide enough that the canvas keeps its working width when the rack is dragged to 860px.
+  await page.setViewportSize({ width: 2000, height: 900 });
   await page.goto('./');
 
   const columnCount = () => page.locator('.preset-grid').evaluate((node) =>
@@ -723,7 +1166,7 @@ test('the first arrow key moves a rack carried over from a wider display', async
   const rackWidth = () => page.locator('.preset-panel').evaluate((node) =>
     Math.round(node.getBoundingClientRect().width));
   const drawn = await rackWidth();
-  expect(drawn).toBe(1280 - 712);
+  expect(drawn).toBe(1280 - 920);
 
   await page.locator('.rack-resizer').focus();
   await page.keyboard.press('ArrowLeft');
@@ -808,14 +1251,14 @@ test('stops playback when the last animation track goes away', async ({ page }, 
   await page.goto('./');
 
   const play = page.locator('.zoom-strip button[aria-pressed]').first();
-  await page.getByRole('button', { name: 'Glitter Text' }).click();
+  await page.locator('.preset-card', { hasText: 'Glitter Text' }).click();
   await expect(play).toBeEnabled();
   await play.click();
   await expect(play).toHaveAttribute('aria-pressed', 'true');
 
   // Swapping to a preset with no tracks disables the button. If playback is not stopped with it,
   // the loop keeps ticking behind a control the user can no longer reach to stop it.
-  await page.getByRole('button', { name: 'Chrome Classic' }).click();
+  await page.locator('.preset-card', { hasText: 'Chrome Classic' }).click();
   await expect(play).toBeDisabled();
   await expect(play).toHaveAttribute('aria-pressed', 'false');
 });

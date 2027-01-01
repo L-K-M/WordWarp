@@ -38,17 +38,27 @@ export class PreviewRenderer {
     this.backend = presenter ? 'webgl2' : 'canvas2d';
   }
 
-  render(document: WordWarpDocument, mode: PreviewMode = 'full'): RenderResult {
+  /**
+   * Draw the document for display.
+   *
+   * `displayScale` is the settled resolution in device pixels per document unit, so a small
+   * on-screen artboard does not pay for full document resolution on every edit. While an edit or a
+   * drag runs, a budget lowers it further, independently of zoom and foldable display size: a
+   * 1200 × 630 document uses 400 × 210. Every mode keeps the same logical viewport and element
+   * frames for hit testing. The renderer and its scale semantics are the exporter's; only the
+   * target resolution is chosen for the screen.
+   */
+  render(document: WordWarpDocument, mode: PreviewMode = 'full', displayScale = 1): RenderResult {
     const { width, height } = document.canvas;
-    // Budget the working surface independently of zoom and foldable display size.
-    // A 1200 × 630 document uses 400 × 210 while editing. Keep the same logical
-    // viewport and element frames for hit testing and the full-resolution pass.
-    const scale = mode === 'full' ? 1 : Math.min(1, Math.sqrt(INTERACTIVE_PIXELS / (width * height)));
-    const pixelsWide = Math.ceil(width * scale);
-    const pixelsHigh = Math.ceil(height * scale);
+    const settled = Number.isFinite(displayScale) && displayScale > 0 ? displayScale : 1;
+    const scale = mode === 'full'
+      ? settled
+      : Math.min(1, settled, Math.sqrt(INTERACTIVE_PIXELS / (width * height)));
+    const pixelsWide = Math.max(1, Math.round(width * scale));
+    const pixelsHigh = Math.max(1, Math.round(height * scale));
     resizeCanvas(this.target, pixelsWide, pixelsHigh);
     resizeCanvas(this.staging, pixelsWide, pixelsHigh);
-    const result = renderDocument2d(this.stagingContext, document, { scale });
+    const result = renderDocument2d(this.stagingContext, document, { scale: pixelsWide / width });
     if (this.presenter) {
       this.presenter.present(this.staging);
     } else if (this.fallbackContext) {
