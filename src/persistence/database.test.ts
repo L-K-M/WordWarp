@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { openDB } from 'idb';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -67,6 +68,37 @@ describe('document persistence', () => {
     await saveDocument(firstTab, original.meta.modified);
     await expect(saveDocument(staleTab, original.meta.modified)).rejects.toThrow('another tab');
     expect(await loadActiveDocument()).toEqual(firstTab);
+  });
+
+  it('keeps a future IndexedDB version even when its modified time is unchanged', async () => {
+    const document = createDefaultDocument();
+    await saveDocument(document);
+    const db = await openDB('wordwarp');
+    try {
+      const future = { ...document, version: 9999 };
+      await db.put('documents', future);
+      await expect(saveDocument(document, document.meta.modified)).rejects.toThrow('newer version');
+      await expect(saveDocument(document)).rejects.toThrow('newer version');
+      await expect(loadSavedProject(document.id)).rejects.toThrow('newer version');
+      expect(await db.get('documents', document.id)).toEqual(future);
+      await db.put('documents', { id: document.id });
+      await expect(saveDocument(document, document.meta.modified)).rejects.toThrow('another tab');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('keeps a newer fallback when IndexedDB becomes available again', async () => {
+    const document = createDefaultDocument();
+    const future = JSON.stringify({ ...document, version: 9999 });
+    const removeItem = vi.fn();
+    vi.stubGlobal('localStorage', { getItem: () => future, removeItem });
+    try {
+      await saveDocument(document);
+      expect(removeItem).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('rejects a stale save when both tab edits have the same modified timestamp', async () => {

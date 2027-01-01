@@ -1,7 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 
 import { loadDocument } from '../model/migrations';
-import type { WordWarpDocument } from '../model/types';
+import { DOC_VERSION, type WordWarpDocument } from '../model/types';
 
 const CONFLICT_MESSAGE = 'This project was changed in another tab. Reload to see the latest version; your edits on this tab are not saved yet.';
 const QUOTA_MESSAGE = 'Browser storage is full. Save a copy of your work, then free some space to keep autosaving.';
@@ -19,7 +19,16 @@ interface WordWarpDb extends DBSchema {
 }
 
 const SINGLE_PROJECT_MESSAGE = 'This browser can keep only one project. Save this one to a file, then delete it here to start another.';
-class NewerDocumentError extends Error {}
+class NewerDocumentError extends Error {
+  constructor() {
+    super('This saved document was made by a newer version of WordWarp.');
+  }
+}
+
+function hasNewerVersion(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || !('version' in value)) return false;
+  return typeof value.version === 'number' && Number.isInteger(value.version) && value.version > DOC_VERSION;
+}
 
 let databasePromise: Promise<IDBPDatabase<WordWarpDb>> | null = null;
 
@@ -57,17 +66,19 @@ async function writeDocument(document: WordWarpDocument, options: WriteOptions):
     const transaction = db.transaction(['documents', 'settings'], 'readwrite');
     const documents = transaction.objectStore('documents');
     const existing = await documents.get(document.id);
+    if (hasNewerVersion(existing)) throw new NewerDocumentError();
     if (
       expectedModified !== undefined &&
       existing &&
-      existing.meta.modified !== expectedModified
+      existing.meta?.modified !== expectedModified
     ) {
       throw new Error(CONFLICT_MESSAGE);
     }
     await documents.put(structuredClone(document));
     await transaction.objectStore('settings').put(document.id, 'active-document');
     await transaction.done;
-    clearLocalFallbackIfMatching(document.id);
+    const fallback = localFallbackInfo();
+    if (fallback?.id === document.id && !fallback.newer) clearLocalFallback();
   } catch (error) {
     if (isQuotaExceeded(error)) throw new Error(QUOTA_MESSAGE, { cause: error });
     if (!isStorageUnavailable(error)) throw error;
@@ -118,7 +129,7 @@ export async function loadSavedProject(id: string): Promise<WordWarpDocument> {
     const db = await database();
     const record = await db.get('documents', id);
     if (!record) throw new Error('That project no longer exists.');
-    return loadDocument(record);
+    return readSavedDocument(record);
   } catch (error) {
     if (isStorageUnavailable(error)) {
       const local = loadLocalFallback();
@@ -245,12 +256,10 @@ function readSavedJson(serialized: string): WordWarpDocument {
 }
 
 function readSavedDocument(value: unknown): WordWarpDocument {
+  if (hasNewerVersion(value)) throw new NewerDocumentError();
   try {
     return loadDocument(value);
   } catch (error) {
-    if (error instanceof Error && error.message.includes('newer than supported')) {
-      throw new NewerDocumentError('This saved document was made by a newer version of WordWarp.', { cause: error });
-    }
     throw new Error('The saved document is damaged and cannot be opened.', { cause: error });
   }
 }
@@ -307,21 +316,21 @@ function listLocalFallbackProjects(): SavedProjectSummary[] {
 }
 
 function clearLocalFallbackIfMatching(id: string): void {
-  if (localFallbackId() === id) clearLocalFallback();
+  if (localFallbackInfo()?.id === id) clearLocalFallback();
 }
 
 function localFallbackHoldsAnotherProject(id: string): boolean {
-  const existing = localFallbackId();
+  const existing = localFallbackInfo()?.id ?? null;
   return existing !== null && existing !== id;
 }
 
 /** The id of the fallback copy, also when this version cannot open the rest of it. */
-function localFallbackId(): string | null {
+function localFallbackInfo(): { id: string; newer: boolean } | null {
   if (typeof localStorage === 'undefined') return null;
   try {
     const parsed = JSON.parse(localStorage.getItem('wordwarp:document') ?? 'null') as unknown;
     const id = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>).id : null;
-    return typeof id === 'string' ? id : null;
+    return typeof id === 'string' ? { id, newer: hasNewerVersion(parsed) } : null;
   } catch {
     // Storage is blocked, or the copy is damaged and has no id; the next save replaces it.
     return null;
