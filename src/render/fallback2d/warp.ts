@@ -189,7 +189,7 @@ export function getWarpedInkBounds(bounds: Bounds, inkBounds: Bounds, warp: Warp
       for (let col = 0; col <= cols; col += 1) edges.push([col / cols, v]);
     }
     return unionBounds(base, boundsFromPoints(edges.map(([u, v]) =>
-      toLocal(mapWarpPoint(u, v, warp, bounds.width, bounds.height), bounds))));
+      toLocal(mapWarpPoint(u, v, warp, bounds.width, bounds.height), bounds)))) ?? base;
   }
   const points: Point[] = [];
   for (let row = 0; row <= 12; row += 1) {

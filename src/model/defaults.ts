@@ -102,12 +102,8 @@ export const STAMP_LABELS: Record<StampId, string> = {
 const STAMP_PLACED_SIZE = 180;
 
 /**
- * A freshly placed stamp.
- *
- * It arrives with a flat fill and a hard unblurred keyline rather than bare, because a decoration
- * with no effects at all renders as a white silhouette and reads as a bug. This pairing is also
- * the one the 1990s styles are built on, so a stamp looks like it belongs beside them the moment
- * it lands, and every one of those presets can then be applied to it.
+ * A freshly placed stamp starts with a flat fill and a hard keyline, like the 1990s presets.
+ * Removing its fill leaves a transparent interior and keeps the keyline.
  */
 export function createStampElement(
   shape: StampId,
