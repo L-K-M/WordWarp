@@ -55,6 +55,7 @@ class Host:
         self.recovery_timer, self.open_path = 0, None
         self.snapshot_path = directory / "recovery.json"
         self.allow_close, self.test_path = False, None
+        self.protect_refused_snapshot = False
         self.exporting = False
         self.commands = []
         self.web = Mock()
@@ -248,6 +249,17 @@ class RecoveryTests(unittest.TestCase):
         self.host.persist()
         self.assertEqual(json.loads(self.host.snapshot_path.read_text())["document"], changed)
         self.assertEqual(refused.read_bytes(), original)
+
+    def test_failed_move_protects_the_only_recovery_from_autosave_and_discard(self):
+        original, _, restore_id = self.start_with_snapshot()
+        with patch("wordwarp.os.replace", side_effect=OSError("read only")):
+            self.host.send("error", id=restore_id, message=REFUSED)
+        self.assertIn("Could not move", self.host.refused())
+        self.host.event("state", state=state("first", {**DOCUMENT, "name": "New work"}))
+        self.host.persist()
+        self.assertEqual(self.host.snapshot_path.read_bytes(), original)
+        self.host.discard_and_close()
+        self.assertEqual(self.host.snapshot_path.read_bytes(), original)
 
     def test_refused_recovery_after_a_timed_out_start_is_kept_too(self):
         original, refused, restore_id = self.start_with_snapshot()

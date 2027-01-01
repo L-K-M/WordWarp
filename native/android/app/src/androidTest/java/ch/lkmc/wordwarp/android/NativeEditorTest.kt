@@ -349,3 +349,29 @@ class NativeEditorTest {
         } catch (_: IllegalArgumentException) { /* expected */ }
     }
 }
+
+@RunWith(AndroidJUnit4::class)
+class SnapshotProtectionTest {
+    @Test fun failedMoveProtectsTheOriginalAndACompleteMoveAllowsSaving() {
+        val directory = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val original = File.createTempFile("snapshot", ".json", directory)
+        val target = File.createTempFile("refused", ".json", directory)
+        try {
+            original.writeText("original")
+            target.writeText("earlier")
+            val protection = SnapshotProtection(original)
+            assertFalse(protection.keepRefused(target))
+            assertFalse(protection.canSave)
+            assertEquals("original", original.readText())
+            assertEquals("earlier", target.readText())
+            assertTrue(target.delete())
+            assertTrue(protection.keepRefused(target))
+            assertTrue(protection.canSave)
+            assertFalse(original.exists())
+            assertEquals("original", target.readText())
+        } finally {
+            original.delete()
+            target.delete()
+        }
+    }
+}
