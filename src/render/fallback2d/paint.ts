@@ -103,9 +103,9 @@ function addSampledStops(canvasGradient: CanvasGradient, gradient: Gradient): vo
  * the grid instead of being quantised to it. An evenly spaced gradient is unchanged: its stops
  * already sit on the grid.
  *
- * Two stops sharing an offset are the model's hard edge, but a single sample there can only carry
- * one side of it, so the far side is planted a hair after -- close enough to read as a crisp
- * boundary at any export scale.
+ * At a hard edge, sampleGradient returns the first colour at an interior pair of stops and the
+ * last colour at a final pair. Sample just before and after the edge so neither colour has to
+ * blend across a whole grid cell. Do this before mapping the samples into a reflected run.
  *
  * `place` maps a stop offset to its canvas positions, for geometries (the reflected mirror) where
  * the two disagree.
@@ -114,10 +114,12 @@ function sampleOffsets(gradient: Gradient, place: (stopOffset: number) => number
   const samples = gradient.interpolation === 'oklab' ? 32 : Math.max(2, gradient.stops.length - 1);
   const offsets = new Set<number>();
   for (let index = 0; index <= samples; index += 1) offsets.add(index / samples);
+  const edgeStep = 1e-4;
   gradient.stops.forEach((stop, index) => {
     const isHardEdge = index > 0 && gradient.stops[index - 1]!.offset === stop.offset;
-    for (const offset of place(isHardEdge ? stop.offset + 1e-4 : stop.offset)) {
-      offsets.add(Math.min(1, Math.max(0, offset)));
+    for (const delta of isHardEdge ? [-edgeStep, edgeStep] : [0]) {
+      const sample = Math.min(1, Math.max(0, stop.offset + delta));
+      for (const offset of place(sample)) offsets.add(offset);
     }
   });
   return [...offsets].sort((a, b) => a - b);

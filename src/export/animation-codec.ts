@@ -1,3 +1,4 @@
+import { zlibSync } from 'fflate';
 import { GIFEncoder, applyPalette, quantize } from 'gifenc';
 import * as UPNG from 'upng-js';
 
@@ -15,7 +16,67 @@ export function encodeApng(
   delays: number[],
 ): Uint8Array {
   validateFrames(frames, width, height, delays);
-  return new Uint8Array(UPNG.encode(frames, width, height, 0, delays));
+  const encoded = new Uint8Array(UPNG.encode(frames, width, height, 0, delays));
+  // UPNG 2.1 allocates raw bytes + 100. For small or incompressible images
+  // the chunk headers alone can exceed the allowance, silently cutting off
+  // the animation. Keep its palette and delta optimization for complete files.
+  const end = [0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+  if (end.every((byte, i) => encoded[encoded.length - end.length + i] === byte)) return encoded;
+  return encodeFullFrames(frames, width, height, delays);
+}
+
+// Write full RGBA frames with source blending so transparent pixels erase
+// the previous frame. Size the output from the compressed data and headers.
+function encodeFullFrames(frames: ArrayBuffer[], width: number, height: number, delays: number[]): Uint8Array {
+  const pieces: Uint8Array[] = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])];
+  function chunk(type: string, length: number, write?: (body: DataView) => void) {
+    const bytes = new Uint8Array(length + 12);
+    const view = new DataView(bytes.buffer);
+    view.setUint32(0, length);
+    bytes.set(new TextEncoder().encode(type), 4);
+    write?.(new DataView(bytes.buffer, 8, length));
+    view.setUint32(8 + length, UPNG.crc.crc(bytes, 4, length + 4));
+    pieces.push(bytes);
+  }
+  chunk('IHDR', 13, (body) => {
+    body.setUint32(0, width);
+    body.setUint32(4, height);
+    body.setUint8(8, 8);
+    body.setUint8(9, 6); // RGBA
+  });
+  chunk('sRGB', 1, (body) => body.setUint8(0, 1));
+  chunk('acTL', 8, (body) => body.setUint32(0, frames.length));
+  let sequence = 0;
+  const stride = width * 4;
+  const rows = new Uint8Array((stride + 1) * height);
+  frames.forEach((frame, index) => {
+    chunk('fcTL', 26, (body) => {
+      body.setUint32(0, sequence++);
+      body.setUint32(4, width);
+      body.setUint32(8, height);
+      body.setUint16(20, delays[index]!);
+      body.setUint16(22, 1000);
+    });
+    const rgba = new Uint8Array(frame);
+    for (let y = 0; y < height; y++) {
+      // Each row starts with a zero byte for the None filter.
+      rows.set(rgba.subarray(y * stride, (y + 1) * stride), y * (stride + 1) + 1);
+    }
+    const data = zlibSync(rows);
+    const prefix = index === 0 ? 0 : 4;
+    chunk(index === 0 ? 'IDAT' : 'fdAT', prefix + data.length, (body) => {
+      if (index > 0) body.setUint32(0, sequence++);
+      new Uint8Array(body.buffer, body.byteOffset + prefix, data.length).set(data);
+    });
+  });
+  chunk('IEND', 0);
+  const result = new Uint8Array(pieces.reduce((size, piece) => size + piece.length, 0));
+  let offset = 0;
+  for (const piece of pieces) {
+    result.set(piece, offset);
+    offset += piece.length;
+  }
+  return result;
 }
 
 export function encodeGif(

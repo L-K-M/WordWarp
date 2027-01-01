@@ -147,6 +147,42 @@ test('edits text, applies a preset, and exports transparent PNG', async ({ page 
   await expect(page.getByLabel('Content')).toHaveValue('Chrome test');
 });
 
+test('keeps incomplete size edits out of the autosaved document', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+  await page.goto('./');
+  const size = page.getByRole('spinbutton', { name: 'Size', exact: true });
+  await size.fill('');
+  await size.pressSequentially('48');
+  await size.fill('-12');
+  await page.getByLabel('Content').fill('Recovered text');
+
+  // Wait for the edited text to reach storage before reloading the page.
+  await expect.poll(() => page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('wordwarp');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(new Error(request.error?.message));
+    });
+    try {
+      const request = db.transaction('documents').objectStore('documents').getAll();
+      return await new Promise<boolean>((resolve, reject) => {
+        request.onsuccess = () => resolve(JSON.stringify(request.result).includes('Recovered text'));
+        request.onerror = () => reject(new Error(request.error?.message));
+      });
+    } finally {
+      db.close();
+    }
+  })).toBe(true);
+  await page.reload();
+  await expect(page.getByLabel('Content')).toHaveValue('Recovered text');
+  await expect(size).toHaveValue('48');
+  for (const invalid of ['', '0', '601']) {
+    await size.fill(invalid);
+    await size.blur();
+    await expect(size).toHaveValue('48');
+  }
+});
+
 test('places a stamp, styles it from the rack, and exports it over a background', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
   await page.setViewportSize({ width: 1440, height: 900 });

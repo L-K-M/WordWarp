@@ -231,7 +231,8 @@ function InspectorFieldControl({
 }
 
 /** Keep a minus sign, decimal point or temporarily empty field while an exact value is typed. */
-function InspectorNumberInput({
+export function InspectorNumberInput({
+  className,
   value,
   onChange,
   min,
@@ -240,6 +241,7 @@ function InspectorNumberInput({
   integer,
   'aria-label': label,
 }: {
+  className?: string;
   value: number;
   onChange: (value: number) => void;
   min?: number;
@@ -254,6 +256,7 @@ function InspectorNumberInput({
   if (draft.source !== value) setDraft({ source: value, text: String(value) });
   return (
     <input
+      className={className}
       type="number"
       min={min}
       max={max}
