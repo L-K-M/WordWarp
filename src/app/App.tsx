@@ -9,6 +9,7 @@ import { downloadAnimation, exportAnimation, isExportCancelled } from '../export
 import { exportErrorMessage } from '../export/errors';
 import { downloadPng, exportPng } from '../export/png';
 import { clampZoom, wheelPixels, wheelZoomFactor, zoomAroundPoint, type ViewportPan } from '../geometry/viewport';
+import { moveWarpHandle } from '../geometry/warp-handles';
 import { createId } from '../lib/id';
 import { duplicateElement } from '../model/duplicate';
 import { createDefaultDocument, createDefaultTextElement, createStampElement, STAMP_LABELS } from '../model/defaults';
@@ -99,8 +100,29 @@ function applyBoundedViewport(
   state.setZoomPan(zoom, pan);
 }
 
+function startEditorAutosave(): AutosaveController {
+  const { pushToast, dismissToast } = useUiStore.getState();
+  let autosaveToastId: string | null = null;
+  return startAutosave(
+    documentStore,
+    (error) => {
+      const message = error instanceof Error ? error.message : 'Autosave is unavailable';
+      if (autosaveToastId) dismissToast(autosaveToastId);
+      autosaveToastId = pushToast(message, 'error');
+    },
+    2000,
+    {
+      onSaved: () => {
+        if (autosaveToastId) dismissToast(autosaveToastId);
+        autosaveToastId = null;
+      },
+    },
+  );
+}
+
 export function App() {
-  const [isExporting, setIsExporting] = useState(false);
+  const [activeExport, setActiveExport] = useState<{ format: ExportFormat; scale: number } | null>(null);
+  const isExporting = activeExport !== null;
   const [inspectorTab, setInspectorTab] = useState<'object' | 'effects' | 'motion' | 'canvas'>('object');
   const [newAnimationKind, setNewAnimationKind] = useState<AnimationTrack['kind']>('pulse');
   const [expandedItem, setExpandedItem] = useState<string | null>(null);
@@ -184,6 +206,18 @@ export function App() {
           clearShareFragment();
           pushToast(error instanceof Error ? error.message : 'Could not read the share link', 'error');
         }
+        if (shared) {
+          try {
+            await addProject(shared);
+          } catch (error) {
+            // Keep the existing project editable if this browser has no room for another.
+            if (stopped) return;
+            shared = null;
+            pushToast(error instanceof Error ? error.message : 'Could not open the share link', 'error');
+          }
+          if (stopped) return;
+          clearShareFragment();
+        }
         const restored = shared ?? await loadActiveDocument();
         if (stopped) return;
         if (restored) {
@@ -191,33 +225,13 @@ export function App() {
           selectElement(restored.elements[0]?.id ?? null);
           clearStarterText();
         }
-        if (shared) {
-          await saveDocument(shared);
-          if (stopped) return;
-          clearShareFragment();
-          pushToast('Opened a shared copy', 'success');
-        }
+        if (shared) pushToast('Opened a shared copy', 'success');
       } catch (error) {
         if (!stopped) setRestoreError(error instanceof Error ? error.message : 'Could not restore the document');
         return;
       }
       if (stopped) return;
-      let autosaveToastId: string | null = null;
-      autosaveRef.current = startAutosave(
-        documentStore,
-        (error) => {
-          const message = error instanceof Error ? error.message : 'Autosave is unavailable';
-          if (autosaveToastId) dismissToast(autosaveToastId);
-          autosaveToastId = pushToast(message, 'error');
-        },
-        2000,
-        {
-          onSaved: () => {
-            if (autosaveToastId) dismissToast(autosaveToastId);
-            autosaveToastId = null;
-          },
-        },
-      );
+      autosaveRef.current = startEditorAutosave();
       setIsHydrated(true);
     })();
     return () => {
@@ -225,7 +239,7 @@ export function App() {
       autosaveRef.current?.stop();
       autosaveRef.current = null;
     };
-  }, [clearStarterText, dismissToast, pushToast, replaceDocument, selectElement]);
+  }, [clearStarterText, pushToast, replaceDocument, selectElement]);
 
   useEffect(() => {
     if (!isHydrated) return;
@@ -245,11 +259,13 @@ export function App() {
         try {
           await autosaveRef.current?.flush();
           if (stopped) return;
+          await addProject(shared);
+          if (stopped) return;
+          autosaveRef.current?.stop();
           replaceDocument(shared);
           selectElement(shared.elements[0]?.id ?? null);
           clearStarterText();
-          await saveDocument(shared);
-          if (stopped) return;
+          autosaveRef.current = startEditorAutosave();
           clearShareFragment();
           pushToast('Opened a shared copy', 'success');
         } catch (error) {
@@ -1128,7 +1144,7 @@ export function App() {
     if (isExporting) return;
     const controller = new AbortController();
     exportAbortRef.current = controller;
-    setIsExporting(true);
+    setActiveExport({ format: exportFormat, scale: exportScale });
     setExportProgress(0);
     setExportPhase(exportFormat === 'png' ? null : 'rendering');
     try {
@@ -1166,7 +1182,7 @@ export function App() {
       if (!isExportCancelled(error)) pushToast(exportErrorMessage(error), 'error');
     } finally {
       if (exportAbortRef.current === controller) exportAbortRef.current = null;
-      setIsExporting(false);
+      setActiveExport(null);
       setExportProgress(0);
       setExportPhase(null);
     }
@@ -1184,7 +1200,7 @@ export function App() {
 
   const handleExportFrame = async () => {
     if (isExporting || !hasAnimations) return;
-    setIsExporting(true);
+    setActiveExport({ format: 'png', scale: exportScale });
     setExportProgress(0);
     try {
       const frameDocument = evaluateDocumentAtTime(document, animationTime);
@@ -1198,7 +1214,7 @@ export function App() {
     } catch (error) {
       pushToast(exportErrorMessage(error), 'error');
     } finally {
-      setIsExporting(false);
+      setActiveExport(null);
       setExportProgress(0);
     }
   };
@@ -1280,7 +1296,7 @@ export function App() {
     startWithDefaultDocument(freshDocument);
     clearShareFragment();
     autosaveRef.current?.stop();
-    autosaveRef.current = startAutosave(documentStore, () => pushToast('Autosave is unavailable', 'warning'));
+    autosaveRef.current = startEditorAutosave();
     setIsStartingFresh(false);
     setIsHydrated(true);
     setRestoreError(null);
@@ -1296,7 +1312,7 @@ export function App() {
       clearStarterText();
     }
     clearShareFragment();
-    autosaveRef.current = startAutosave(documentStore, () => pushToast('Autosave is unavailable', 'warning'));
+    autosaveRef.current = startEditorAutosave();
   };
 
   const flushCurrentDocument = async () => {
@@ -1482,7 +1498,7 @@ export function App() {
             disabled={isExporting}
           >
             {isExporting
-              ? exportFormat === 'png'
+              ? activeExport.format === 'png'
                 ? 'Exporting…'
                 : exportPhase === 'encoding'
                   ? 'Encoding…'
@@ -1694,10 +1710,12 @@ export function App() {
                 onWarpStart={isPlaying ? undefined : (id, label) => {
                   beginTransaction(label, `warp:${id}`);
                 }}
-                onWarp={isPlaying ? undefined : (id, warp) => {
+                onWarp={isPlaying ? undefined : (id, handle, target) => {
                   updateDocument('Edit warp', (draft) => {
                     const element = draft.elements.find((candidate) => candidate.id === id);
-                    if (element?.type === 'text' && !element.locked) element.warp = warp;
+                    if (element?.type === 'text' && !element.locked) {
+                      element.warp = moveWarpHandle(element.warp, handle, target);
+                    }
                   });
                 }}
                 onWarpEnd={isPlaying ? undefined : commitTransaction}
@@ -2115,25 +2133,25 @@ export function App() {
           <div className="export-status">
             <div className="export-status-header">
               <strong>
-                {exportFormat === 'png'
+                {activeExport.format === 'png'
                   ? 'Exporting PNG…'
                   : exportPhase === 'encoding'
-                    ? `Encoding ${exportFormat.toUpperCase()}…`
-                    : `Exporting ${exportFormat.toUpperCase()} ${Math.round(exportProgress * 100)}%`}
+                    ? `Encoding ${activeExport.format.toUpperCase()}…`
+                    : `Exporting ${activeExport.format.toUpperCase()} ${Math.round(exportProgress * 100)}%`}
               </strong>
-              <span>{exportScale}x</span>
+              <span>{activeExport.scale}x</span>
             </div>
             <div
-              className={`export-status-bar${exportFormat === 'png' ? ' indeterminate' : ''}`}
+              className={`export-status-bar${activeExport.format === 'png' ? ' indeterminate' : ''}`}
               role="progressbar"
               aria-label="Export progress"
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-valuenow={exportFormat === 'png' ? undefined : Math.round(exportProgress * 100)}
+              aria-valuenow={activeExport.format === 'png' ? undefined : Math.round(exportProgress * 100)}
             >
-              <span style={exportFormat === 'png' ? undefined : { width: `${Math.round(exportProgress * 100)}%` }} />
+              <span style={activeExport.format === 'png' ? undefined : { width: `${Math.round(exportProgress * 100)}%` }} />
             </div>
-            {exportFormat !== 'png' && (
+            {activeExport.format !== 'png' && (
               <button className="orb orb-xs orb-cherry" type="button" onClick={cancelExport}>Cancel export</button>
             )}
           </div>

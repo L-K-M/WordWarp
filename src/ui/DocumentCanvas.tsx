@@ -24,12 +24,11 @@ import { boundsFromPoints, snapMove, type SnapGuides } from '../geometry/snappin
 import { clampZoom, zoomAroundPoint, type ViewportPan } from '../geometry/viewport';
 import {
   canvasPointToWarp,
-  moveWarpHandle,
   warpHandlePoint,
   warpHandles,
   type WarpHandle,
 } from '../geometry/warp-handles';
-import type { Element as DocumentElement, Point, Transform, WarpSpec, WordWarpDocument } from '../model/types';
+import type { Element as DocumentElement, Point, Transform, WordWarpDocument } from '../model/types';
 import { PreviewRenderer, type PreviewMode } from '../render/preview';
 import { previewRasterScale } from '../render/preview-scale';
 import { ensureFontsForDocument, joinFontNames, missingBundledFonts } from '../text/fonts';
@@ -63,7 +62,7 @@ interface DocumentCanvasProps {
   /** Two-finger pinch/pan reports the zoom and unclamped pan to the viewport owner. */
   onViewportChange?: (zoom: number, pan: ViewportPan) => void;
   onWarpStart?: (id: string, label: string) => void;
-  onWarp?: (id: string, warp: WarpSpec) => void;
+  onWarp?: (id: string, handle: WarpHandle, target: Point) => void;
   onWarpEnd?: () => void;
   /** What a screen reader says about the keys this canvas answers to. */
   keyboardHelp?: string;
@@ -118,7 +117,6 @@ interface WarpDragState {
   elementId: string;
   handle: WarpHandle;
   frame: ElementFrame;
-  warp: WarpSpec;
   /** Offset from the handle's center to where the pointer grabbed it, in warp coordinates. */
   grabOffset: Point;
   lastTarget: Point;
@@ -757,7 +755,6 @@ export function DocumentCanvas({
       elementId: element.id,
       handle,
       frame,
-      warp: element.warp,
       grabOffset: [grab[0] - handle.at[0], grab[1] - handle.at[1]],
       lastTarget: [handle.at[0], handle.at[1]],
       finish: onWarpEnd,
@@ -780,7 +777,7 @@ export function DocumentCanvas({
         Math.abs(target[1] - warpDrag.lastTarget[1]) < 1e-9
       ) return;
       warpDrag.lastTarget = target;
-      onWarp?.(warpDrag.elementId, moveWarpHandle(warpDrag.warp, warpDrag.handle, target));
+      onWarp?.(warpDrag.elementId, warpDrag.handle, target);
       return;
     }
     const drag = dragRef.current;
@@ -858,12 +855,6 @@ export function DocumentCanvas({
       position: warpHandlePoint(selectedFrame, handle.at),
     }))
     : [];
-  // Dense meshes on a phone can put handles only a few CSS pixels apart. Shrink the hit squares
-  // below 24 px so neighbours never overlap and every handle keeps a point of its own; zooming
-  // the artboard grows them back to the comfortable size.
-  const warpHitCss = warpHandleItems.length > 1
-    ? Math.min(HANDLE_HIT_SIZE, Math.max(1.5, nearestPointGap(warpHandleItems.map((item) => item.position), unitsPerPixel) * 0.85))
-    : HANDLE_HIT_SIZE;
   const showWarpEditButton = Boolean(
     canEditWarp && onToggleWarpEditing && selectedFrame && selectedElement?.type === 'text'
     && (warpEditing || !inspectorOpen),
@@ -974,10 +965,23 @@ export function DocumentCanvas({
                 handle={handle}
                 frame={selectedFrame}
                 position={position}
-                hitSize={warpHitCss * unitsPerPixel}
+                hitSize={HANDLE_HIT_SIZE * unitsPerPixel}
                 glyphSize={(handle.kind === 'path-control' ? 9 : 12) * unitsPerPixel}
                 boxAngle={boxAngle}
-                onGrab={(event) => beginWarpDrag(event, selectedElement, handle)}
+                onGrab={(event) => {
+                  // Resolve overlapping touch targets only on press, in canvas coordinates.
+                  const [x, y] = canvasPoint(event);
+                  let closest = handle;
+                  let distance = Infinity;
+                  for (const item of warpHandleItems) {
+                    const gap = Math.hypot(item.position[0] - x, item.position[1] - y);
+                    if (gap < distance) {
+                      closest = item.handle;
+                      distance = gap;
+                    }
+                  }
+                  beginWarpDrag(event, selectedElement, closest);
+                }}
               />
             ))}
           </g>
@@ -1133,17 +1137,6 @@ function WarpHandleGlyph({
       </g>
     </>
   );
-}
-
-function nearestPointGap(points: Point[], unitsPerPixel: number): number {
-  let minimum = Number.POSITIVE_INFINITY;
-  for (let first = 0; first < points.length; first += 1) {
-    for (let second = first + 1; second < points.length; second += 1) {
-      const gap = Math.hypot(points[first]![0] - points[second]![0], points[first]![1] - points[second]![1]) / unitsPerPixel;
-      if (gap < minimum) minimum = gap;
-    }
-  }
-  return Number.isFinite(minimum) ? minimum : HANDLE_HIT_SIZE;
 }
 
 function warpEditButtonStyle(

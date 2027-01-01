@@ -230,6 +230,7 @@ describe('document persistence', () => {
 
     try {
       await expect(saveDocument(document, document.meta.modified)).rejects.toThrow('newer version');
+      await expect(saveDocument(document)).rejects.toThrow('newer version');
       expect(storage.get('wordwarp:document')).toBe(newer);
     } finally {
       await resetDatabaseForTests();

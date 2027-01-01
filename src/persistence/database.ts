@@ -67,7 +67,7 @@ async function writeDocument(document: WordWarpDocument, options: WriteOptions):
     await documents.put(structuredClone(document));
     await transaction.objectStore('settings').put(document.id, 'active-document');
     await transaction.done;
-    clearLocalFallback();
+    clearLocalFallbackIfMatching(document.id);
   } catch (error) {
     if (isQuotaExceeded(error)) throw new Error(QUOTA_MESSAGE, { cause: error });
     if (!isStorageUnavailable(error)) throw error;
@@ -195,7 +195,7 @@ function saveLocalFallback(document: WordWarpDocument, expectedModified?: string
   } catch {
     return false;
   }
-  if (expectedModified !== undefined && existingSerialized) {
+  if (existingSerialized) {
     let existing: WordWarpDocument | null = null;
     try {
       existing = readSavedJson(existingSerialized);
@@ -205,6 +205,7 @@ function saveLocalFallback(document: WordWarpDocument, expectedModified?: string
       if (error instanceof NewerDocumentError) throw error;
     }
     if (
+      expectedModified !== undefined &&
       existing?.id === document.id &&
       existing.meta.modified !== expectedModified
     ) {

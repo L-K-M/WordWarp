@@ -60,6 +60,12 @@ test('cancels a running animation export and exports again afterwards', async ({
   const progress = page.getByRole('progressbar', { name: 'Export progress' });
   await expect.poll(async () => Number(await progress.getAttribute('aria-valuenow'))).toBeGreaterThan(0);
 
+  await page.getByLabel('Export format').selectOption('png');
+  await page.getByLabel('Export resolution').selectOption('1');
+  await expect(page.locator('.export-status')).toContainText('GIF');
+  await expect(page.locator('.export-status')).toContainText('3x');
+  await expect(cancel).toBeVisible();
+  await page.getByLabel('Export format').selectOption('gif');
   const cancelledAt = Date.now();
   await cancel.click();
   await expect(page.getByRole('button', { name: /Export GIF/ })).toBeEnabled({ timeout: 5_000 });
