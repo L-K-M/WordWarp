@@ -4,7 +4,7 @@ import { expect, test, type Download, type Page } from '@playwright/test';
 import { decode } from 'fast-png';
 
 import { createEffect } from '../src/effects/defaults';
-import { createDefaultDocument, createStampElement } from '../src/model/defaults';
+import { createDefaultDocument, createDefaultTextElement, createStampElement } from '../src/model/defaults';
 import type { Point, WordWarpDocument } from '../src/model/types';
 import { encodeShareFragment } from '../src/share/url';
 
@@ -41,6 +41,15 @@ function alphaAt(image: { data: ArrayLike<number>; width: number }, x: number, y
   return Number(image.data[(y * image.width + x) * 4 + 3]);
 }
 
+function expectShadowAtBottom(image: ReturnType<typeof decode>) {
+  expect(image.channels).toBe(4);
+  let painted = 0;
+  for (let x = 0; x < image.width; x += 1) {
+    if (alphaAt(image, x, image.height - 1) > 100) painted += 1;
+  }
+  expect(painted).toBeGreaterThan(0);
+}
+
 async function exportShared(page: Page, document: WordWarpDocument, scale: number) {
   await page.goto('about:blank');
   await page.goto(`./#${encodeShareFragment(document)}`);
@@ -51,25 +60,49 @@ async function exportShared(page: Page, document: WordWarpDocument, scale: numbe
   return downloadImage(await downloadPromise);
 }
 
+test('crops text to the artwork only when its edge shadow is disabled', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium');
+
+  const document = createDefaultDocument();
+  const text = createDefaultTextElement();
+  text.text = 'EDGE';
+  text.layout.size = 120;
+  const fill = createEffect('fill');
+  fill.paint = { kind: 'solid', color: [1, 0.3, 0.2, 1] };
+  const shadow = createEffect('longShadow');
+  shadow.length = 'toEdge';
+  shadow.angle = 45;
+  shadow.paint = { kind: 'solid', color: [0, 0, 0.2, 1] };
+  text.effects = [fill, shadow];
+  document.elements = [text];
+
+  const enabled = await exportShared(page, document, 1);
+  expect(enabled.width).toBe(1200);
+  expect(enabled.height).toBe(630);
+  expectShadowAtBottom(enabled);
+
+  shadow.enabled = false;
+  const disabled = await exportShared(page, document, 1);
+  expect(disabled.width).toBeLessThan(1200);
+  expect(disabled.height).toBeLessThan(630);
+});
+
 test('exports an edge-reaching shadow at the exact canvas size on a font-independent stamp', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium');
   for (const [scale, width, height] of [[1, 1200, 630], [2, 2400, 1260]] as const) {
     const image = await exportShared(page, shadowStarDocument([600, 315]), scale);
     expect(image.width).toBe(width);
     expect(image.height).toBe(height);
-    expect(image.channels).toBe(4);
+    expectShadowAtBottom(image);
     expect(alphaAt(image, 0, 0)).toBe(0);
     let painted = 0;
-    let lastRow = 0;
     for (let y = 0; y < height; y += 1) {
       for (let x = 0; x < width; x += 1) {
         const alpha = alphaAt(image, x, y);
         if (alpha > 128) painted += 1;
-        if (y === height - 1 && alpha > 100) lastRow += 1;
       }
     }
     expect(painted).toBeGreaterThan(width * height * 0.1);
-    expect(lastRow).toBeGreaterThan(0);
   }
 });
 
