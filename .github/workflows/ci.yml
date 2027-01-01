@@ -21,12 +21,32 @@ jobs:
     name: Lint, typecheck, test, and build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      macos: ${{ steps.mac-inputs.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Check for changes to the Mac app or its build
+        id: mac-inputs
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # An unknown base (for example after a multi-commit push) runs both jobs.
+          run=true
+          if [[ "$GITHUB_REF_TYPE" != tag && -n "$BASE" ]] && git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null; then
+            if git diff --quiet --no-renames "$BASE" HEAD -- \
+              src public native/macos native.html scripts/build-macos.sh tests/fixtures \
+              .nvmrc .npmrc package.json package-lock.json 'tsconfig*.json' 'vite*.ts' \
+              LICENSE LICENSING.md .github/workflows/ci.yml .github/workflows/release.yml; then
+              run=false
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -90,7 +110,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -138,6 +158,8 @@ jobs:
 
   native-macos:
     name: macOS app (${{ matrix.arch }}, ad-hoc signed)
+    needs: quality
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || needs.quality.outputs.macos != 'false'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
@@ -155,7 +177,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -214,12 +236,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: npm
 
-      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
@@ -229,7 +251,8 @@ jobs:
             native/android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Ensure required Android SDK packages
-        run: "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'"
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.1' 'build-tools;37.0.0'
 
       - name: Install locked dependencies, build APK, and lint
         run: |
@@ -276,7 +299,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -400,7 +423,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: npm

@@ -75,6 +75,12 @@ source. Never commit them.
   text; record gaps in `scripts/os-packages-overrides.txt` with a reason. Keep the CI and release
   notice checks passing.
 
+## Mac checks on GitHub
+
+Both Mac architectures run for changes to the Mac host, shared code, assets,
+build inputs or CI workflow. Keep the paths in `ci.yml` current when adding
+build inputs. Run both jobs manually with `gh workflow run ci.yml --ref <branch>`.
+
 <!-- shared-rules:start -->
 
 ## Working practices
