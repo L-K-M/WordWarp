@@ -53,6 +53,11 @@ remain available as `npm run lint`, `npm run typecheck`, `npm test`, `npm run bu
 `npm run test:e2e`, and `npm run test:native`. The complete gate includes the native
 canvas bridge in Chromium and WebKit; actual native host tests run separately.
 
+Use `npm run typecheck` to run the same TypeScript 7 compiler as both builds.
+The `typescript7` npm alias keeps it separate from TypeScript 5.9, whose JavaScript
+API powers typed ESLint rules. Both packages provide a command named `tsc`, so
+running `tsc` directly can select the older compiler.
+
 `scripts/build.sh` performs a clean locked install and creates a portable static site under `dist/`.
 Serve that directory over HTTPS (or localhost); service workers and installable PWA behavior do not
 work from `file://` URLs.

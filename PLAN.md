@@ -1505,7 +1505,7 @@ must be supplemented by execution inside WKWebView, Android WebView and WebKitGT
 
 | Concern | Choice | Why |
 |---|---|---|
-| Framework | **React 19** + TypeScript 5.x | Team familiarity, ecosystem, Radix/shadcn availability |
+| Framework | **React 19** + TypeScript 7 | TypeScript 5.9 provides the compiler API for typed ESLint rules |
 | Build | **Vite 7** | Fast HMR, first-class Worker and WASM handling |
 | Styling | **Tailwind v4** + CSS variables for theming | Dark-first UI |
 | Components | **Radix UI** primitives | Accessible popovers, sliders, dialogs, drag handles |
