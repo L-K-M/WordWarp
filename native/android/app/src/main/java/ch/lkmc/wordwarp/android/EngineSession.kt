@@ -311,7 +311,7 @@ internal class EngineSession(private val context: Context, private var resumed: 
                 "error" -> {
                     val id = event.optString("id").takeIf { it.isNotEmpty() }
                     if (id == null || id == exportId) finishExport()
-                    if (id == restoreId || (id == null && restoreId != null)) {
+                    if (restoreId != null && (id == null || id == restoreId)) {
                         val reason = event.optString("message", context.getString(R.string.invalid_bridge))
                         // `startup` is still true only for the document the last session left.
                         val fromLastSession = startup

@@ -66,7 +66,11 @@ async function writeDocument(document: WordWarpDocument, options: WriteOptions):
     const transaction = db.transaction(['documents', 'settings'], 'readwrite');
     const documents = transaction.objectStore('documents');
     const existing = await documents.get(document.id);
-    if (hasNewerVersion(existing)) throw new NewerDocumentError();
+    // An older IndexedDB copy would take precedence over the newer fallback at startup.
+    const local = localFallbackInfo();
+    if (hasNewerVersion(existing) || (local?.id === document.id && local.newer)) {
+      throw new NewerDocumentError();
+    }
     if (
       expectedModified !== undefined &&
       existing &&
@@ -77,8 +81,11 @@ async function writeDocument(document: WordWarpDocument, options: WriteOptions):
     await documents.put(structuredClone(document));
     await transaction.objectStore('settings').put(document.id, 'active-document');
     await transaction.done;
-    const fallback = localFallbackInfo();
-    if (fallback?.id === document.id && !fallback.newer) clearLocalFallback();
+    // Another tab can update the fallback while the transaction commits.
+    if (local?.id === document.id) {
+      const fallback = localFallbackInfo();
+      if (fallback?.id === document.id && !fallback.newer) clearLocalFallback();
+    }
   } catch (error) {
     if (isQuotaExceeded(error)) throw new Error(QUOTA_MESSAGE, { cause: error });
     if (!isStorageUnavailable(error)) throw error;

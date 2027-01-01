@@ -94,8 +94,16 @@ describe('document persistence', () => {
     const removeItem = vi.fn();
     vi.stubGlobal('localStorage', { getItem: () => future, removeItem });
     try {
-      await saveDocument(document);
+      await expect(saveDocument(document)).rejects.toThrow('newer version');
       expect(removeItem).not.toHaveBeenCalled();
+      await expect(loadActiveDocument()).rejects.toThrow('newer version');
+      const db = await openDB('wordwarp');
+      try {
+        expect(await db.get('documents', document.id)).toBeUndefined();
+        expect(await db.get('settings', 'active-document')).toBeUndefined();
+      } finally {
+        db.close();
+      }
     } finally {
       vi.unstubAllGlobals();
     }
