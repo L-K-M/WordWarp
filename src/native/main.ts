@@ -194,15 +194,18 @@ function stopPlayback(): void {
     publishView();
   }
 }
-function edit(title: string, recipe: DocumentRecipe, mergeKey?: string): void {
+function edit(title: string, recipe: DocumentRecipe, mergeKey?: string, onValid?: () => void): void {
   stopPlayback();
   store.getState().updateDocument(
     title,
     (doc) => {
       recipe(doc);
       // Validation happens within the Immer transaction: invalid edits never enter history.
-      parseDocument(doc);
-      documentAnimationDuration(doc);
+      const next = parseDocument(doc);
+      checkSize(next.elements, 'would have');
+      checkEditBytes(next);
+      documentAnimationDuration(next);
+      onValid?.();
     },
     mergeKey,
   );
@@ -212,10 +215,17 @@ function edit(title: string, recipe: DocumentRecipe, mergeKey?: string): void {
 let androidDrag: { id: string; title: string; transform?: Transform } | null = null;
 
 function applyTransform(title: string, id: string, transform: Transform): void {
-  store.getState().updateDocument(title, (doc) => {
-    const element = doc.elements.find((e) => e.id === id);
-    if (element && !element.locked) element.transform = transform;
-  });
+  try {
+    store.getState().updateDocument(title, (doc) => {
+      const element = doc.elements.find((e) => e.id === id);
+      if (!element || element.locked) return;
+      element.transform = transform;
+      checkEditBytes(doc);
+    });
+  } catch (error) {
+    draw();
+    postToHost({ type: 'error', message: error instanceof Error ? error.message : 'Could not move the layer.' });
+  }
 }
 
 function finishAndroidDrag(): void {
@@ -298,15 +308,20 @@ function refuseSize(
 }
 
 /** Throws when a document, or one of its layers, holds more than the editors support. */
-function checkSize(elements: readonly Element[]): void {
-  refuseSize(elements.length, LIMITS.layers, 'layers', 'layers in a document');
+function checkSize(elements: readonly Element[], state: 'has' | 'would have' = 'has'): void {
+  refuseSize(elements.length, LIMITS.layers, 'layers', 'layers in a document', state);
   for (const element of elements) {
-    refuseSize(element.effects.length, LIMITS.effects, 'effects on one layer', 'effects on a layer');
-    refuseSize(element.animations.length, LIMITS.animations, 'animation tracks on one layer', 'animation tracks on a layer');
+    refuseSize(element.effects.length, LIMITS.effects, 'effects on one layer', 'effects on a layer', state);
+    refuseSize(element.animations.length, LIMITS.animations, 'animation tracks on one layer', 'animation tracks on a layer', state);
     // The path of a path warp, or the outline of a stamp.
     const path = element.type === 'text' ? element.warp.path : element.type === 'shape' ? element.path : null;
-    refuseSize(path?.commands.length ?? 0, LIMITS.pathNodes, 'nodes in one path', 'nodes in a path');
+    refuseSize(path?.commands.length ?? 0, LIMITS.pathNodes, 'nodes in one path', 'nodes in a path', state);
   }
+}
+
+function checkEditBytes(doc: WordWarpDocument): void {
+  // The store stamps the edit with an ISO timestamp, even if the imported one was shorter.
+  checkDocumentBytes({ ...doc, meta: { ...doc.meta, modified: new Date().toISOString() } });
 }
 
 function validateNativeDocument(input: unknown): WordWarpDocument {
@@ -341,14 +356,18 @@ function validateNativeDocument(input: unknown): WordWarpDocument {
       'Embedded asset documents are not supported by the current renderer.',
     );
   checkSize(doc.elements);
+  checkDocumentBytes(doc);
+  documentAnimationDuration(doc);
+  return doc;
+}
+
+function checkDocumentBytes(doc: WordWarpDocument): void {
   // A long name or id passes every check above, so bound the whole document as well.
   const bytes = new TextEncoder().encode(JSON.stringify(doc)).byteLength;
   if (bytes > MAX_DOCUMENT_BYTES)
     throw new Error(
-      `This document takes ${Math.round(bytes / 100_000) / 10} MB. This app supports documents up to 1 MB.`,
+      `This document takes ${(bytes / 1_000_000).toFixed(2)} MB. This app supports documents up to 1 MB.`,
     );
-  documentAnimationDuration(doc);
-  return doc;
 }
 function toBase64(bytes: Uint8Array): string {
   const chunks: string[] = [];
@@ -508,10 +527,9 @@ function dispatch(value: unknown): void {
           e.transform.x = doc.canvas.width / 2;
           e.transform.y = doc.canvas.height / 2;
         }
-        selection.select(e.id);
         edit('Add ' + (e.type === 'text' ? 'text' : e.name), (draft) => {
           draft.elements.push(e);
-        });
+        }, undefined, () => selection.select(e.id));
         break;
       }
       case 'layer': {
@@ -523,21 +541,6 @@ function dispatch(value: unknown): void {
           throw new Error('Unlock this layer before editing it.');
         const copy =
           command.action === 'duplicate' ? duplicateElement(source) : null;
-        if (copy) {
-          // The copy wears the same style; only the ids of its effects are new.
-          copy.effects.forEach((effect, index) => {
-            const style = presetIds.get(source.effects[index]!.id);
-            if (style) presetIds.set(effect.id, style);
-          });
-          selection.select(copy.id);
-        }
-        if (command.action === 'delete' && selection.id === source.id) {
-          const layers = store.getState().document.elements;
-          const index = layers.indexOf(source);
-          selection.select(
-            layers[index - 1]?.id ?? layers[index + 1]?.id ?? null,
-          );
-        }
         edit(label(command.action) + ' layer', (doc) => {
           const index = doc.elements.findIndex(
             (e) => e.id === command.elementId,
@@ -557,6 +560,22 @@ function dispatch(value: unknown): void {
                   ? 0
                   : index + (command.action === 'up' ? 1 : -1),
             );
+        }, undefined, () => {
+          if (copy) {
+            // The copy wears the same style; only the ids of its effects are new.
+            copy.effects.forEach((effect, index) => {
+              const style = presetIds.get(source.effects[index]!.id);
+              if (style) presetIds.set(effect.id, style);
+            });
+            selection.select(copy.id);
+          }
+          if (command.action === 'delete' && selection.id === source.id) {
+            const layers = store.getState().document.elements;
+            const index = layers.indexOf(source);
+            selection.select(
+              layers[index - 1]?.id ?? layers[index + 1]?.id ?? null,
+            );
+          }
         });
         break;
       }

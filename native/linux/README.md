@@ -61,7 +61,7 @@ APNG and GIF. It also reloads the canvas during a native edit on a second text l
 It exits nonzero on failure and does not touch the normal recovery file.
 Normal recovery data is stored under `$XDG_STATE_HOME/wordwarp` (default
 `~/.local/state/wordwarp`). Closing or replacing an unsaved document prompts first. A recovery
-document the canvas refuses at start is kept there as `document-refused.json`, not written over.
+document the canvas refuses at start is kept there as `document-refused*.json`, not written over.
 
 CI installs and exercises the `.deb` in Ubuntu. Local Linux testing from macOS can
 use `Dockerfile.test` with Xvfb; no ports need to be exposed. Software rendering
@@ -70,3 +70,5 @@ Docker Desktop may block the nested namespaces needed by WebKit's sandbox. For
 that container-only test, add `--env WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`
 to `docker run`. The installed app and CI's Ubuntu host tests retain WebKit's
 default sandbox settings.
+
+A refused recovery keeps its own snapshot. Use the adjacent `.wordwarp` file to try the project in the web editor.

@@ -51,6 +51,7 @@ internal fun NativeEditorScreen(
     opening: Boolean,
     onOpenDocument: () -> Unit,
     onSaveDocument: (String?) -> Unit,
+    onSaveRecovery: (java.io.File) -> Unit,
     onExport: (String, Int, Int) -> Unit,
 ) {
     var activeTool by rememberSaveable { mutableStateOf("object") }
@@ -98,6 +99,11 @@ internal fun NativeEditorScreen(
                             DropdownMenuItem(text = { Text("New document") }, onClick = { documentAction("new") }, enabled = engine.ready)
                             DropdownMenuItem(text = { Text("Open document…") }, onClick = { documentAction("open") }, enabled = engine.ready && !delivering)
                             DropdownMenuItem(text = { Text("Save document…") }, onClick = { documentMenu = false; onSaveDocument(null) }, enabled = engine.ready && !delivering)
+                            engine.recoveries.forEach { file ->
+                                val date = remember(file) { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.lastModified())) }
+                                DropdownMenuItem(text = { Text("Save recovery copy from $date…") },
+                                    onClick = { documentMenu = false; onSaveRecovery(file) }, enabled = !delivering)
+                            }
                             HorizontalDivider()
                             DropdownMenuItem(text = { Text("Canvas settings") }, onClick = { documentMenu = false; activeTool = "document"; panelOpen = true })
                             DropdownMenuItem(text = { Text("Licenses") }, onClick = { documentMenu = false; licensesOpen = true })

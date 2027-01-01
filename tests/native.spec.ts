@@ -365,11 +365,13 @@ test('refuses documents and edits beyond what the editors can hold, and bounds t
     'The document has 257 layers. This app supports up to 256 layers in a document.',
     'The document has 129 effects on one layer. This app supports up to 128 effects on a layer.',
     'The document has 65 animation tracks on one layer. This app supports up to 64 animation tracks on a layer.',
-    'This document takes 1.1 MB. This app supports documents up to 1 MB.',
+    'This document takes 1.10 MB. This app supports documents up to 1 MB.',
   ]);
 
   // A document at the limits opens, and one more of each is refused as well.
   for (const [name, document, command, message] of [
+    ['duplicate', withLayers(256), { type: 'layer', action: 'duplicate', elementId: 'layer-0' }, 'The document would have 257 layers. This app supports up to 256 layers in a document.'],
+    ['bytes', { ...structuredClone(initial), name: 'n'.repeat(990_000) }, { type: 'setText', text: '字'.repeat(5000) }, 'This document takes 1.01 MB. This app supports documents up to 1 MB.'],
     ['layers', withLayers(256), { type: 'addText' }, 'The document would have 257 layers. This app supports up to 256 layers in a document.'],
     ['effects', withEffects(128), { type: 'effect', action: 'add', kind: 'stroke' }, 'The document would have 129 effects on one layer. This app supports up to 128 effects on a layer.'],
     ['tracks', withTracks(64), { type: 'animation', action: 'add', kind: 'pulse' }, 'The document would have 65 animation tracks on one layer. This app supports up to 64 animation tracks on a layer.'],
@@ -383,6 +385,7 @@ test('refuses documents and edits beyond what the editors can hold, and bounds t
     await expect.poll(async () => (await events(page, 'error')).length).toBe(errorsBefore + 1);
     expect((await events(page, 'error')).at(-1)?.message).toBe(message);
     expect((await currentState(page)).document).toEqual(before.document);
+    expect((await currentState(page)).selectedElementId).toBe(before.selectedElementId);
   }
 
   // A path with more nodes than the editors support is refused like the rest.

@@ -437,23 +437,27 @@ final class StudioModel: NSObject, ObservableObject, WKNavigationDelegate {
         }
     }
 
-    /**
-     * The canvas would not open the document saved by the last session, for example because it has
-     * more layers than the editor supports. The next edit would write the new document over that
-     * snapshot, so move it beside the new one, replacing an older kept copy, and say where it is.
-     */
+    // Retain the full snapshot even if extracting its document fails.
     private func keepRefusedSnapshot() -> String {
         guard FileManager.default.fileExists(atPath: snapshotURL.path) else { return "" }
+        let stem = snapshotURL.deletingPathExtension().lastPathComponent
         let refused = snapshotURL.deletingLastPathComponent()
-            .appendingPathComponent(snapshotURL.deletingPathExtension().lastPathComponent + "-refused.json")
+            .appendingPathComponent("\(stem)-refused-\(UUID().uuidString).json")
         do {
-            if FileManager.default.fileExists(atPath: refused.path) {
-                try FileManager.default.removeItem(at: refused)
-            }
             try FileManager.default.moveItem(at: snapshotURL, to: refused)
-            return "\nYour unsaved document was not opened. It was kept as \((refused.path as NSString).abbreviatingWithTildeInPath)."
         } catch {
-            return ""
+            return "\nCould not move the recovery file. \(error.localizedDescription)"
+        }
+        let kept = "\nYour unsaved document was kept as \((refused.path as NSString).abbreviatingWithTildeInPath)."
+        do {
+            let data = try Data(contentsOf: refused)
+            guard let snapshot = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let project = snapshot["document"] as? [String: Any] else { return kept }
+            let url = refused.deletingPathExtension().appendingPathExtension("wordwarp")
+            try JSONSerialization.data(withJSONObject: project).write(to: url, options: .withoutOverwriting)
+            return kept + "\nTry opening \((url.path as NSString).abbreviatingWithTildeInPath) in the web editor."
+        } catch {
+            return kept + "\nCould not extract the project. \(error.localizedDescription)"
         }
     }
 

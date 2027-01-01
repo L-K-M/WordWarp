@@ -77,7 +77,7 @@ only their header. The inspector follows the selected text or stamp layer.
   The shared engine reports budget adjustments and rejects unsupported sizes.
 
 The app atomically autosaves snapshots. A snapshot the canvas refuses at start is kept as
-`document-v1-refused.json` in the app's files, not written over. Native saved state keeps unacknowledged
+`document-v1-refused-<id>.json` in the app's files, not written over. Native saved state keeps unacknowledged
 field edits across Activity recreation; the system picker retains its pending
 file across Activity/process recreation. File delivery reports saved, cancelled,
 and error outcomes. No server, account, or broad storage permission is needed.
@@ -88,3 +88,5 @@ supported by the shared native document format. Distribution is currently a
 local debug build; Play distribution, production signing, and physical-device
 performance testing remain separate work. Android lint checks minimum-API
 compatibility; emulator validation uses Android 16 with a current WebView.
+
+A refused recovery keeps its own snapshot. Use **Save recovery copy** in the Document menu to try the project in the web editor.

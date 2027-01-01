@@ -82,6 +82,18 @@ internal class ExportDelivery(private val savedState: SavedStateHandle) : ViewMo
     var pendingRequest by mutableStateOf(savedState.get<String>("requestName")?.let { NativeSaveRequest(it, savedState["requestMime"] ?: "application/octet-stream") }); private set
     var completedSave by mutableStateOf<NativeSaveCompletion?>(null); private set
     private var savingJob: Job? = null
+    fun saveRecovery(file: File, context: Context) {
+        busy = true
+        viewModelScope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    val snapshot = file.inputStream().use { EngineSession.readBounded(it, EngineSession.MAX_DOCUMENT) }
+                    JSONObject(snapshot.toString(Charsets.UTF_8)).getJSONObject("document").toString().toByteArray()
+                }
+                prepare(bytes, "Recovered.wordwarp", "application/vnd.wordwarp+json", "recovery", null, context)
+            } catch (error: Exception) { failSave("Could not extract the project. ${error.localizedMessage.orEmpty()}") }
+        }
+    }
     fun prepare(bytes: ByteArray, filename: String, mime: String, kind: String, continuation: String?, context: Context) {
         busy = true
         viewModelScope.launch {
@@ -121,7 +133,11 @@ internal class ExportDelivery(private val savedState: SavedStateHandle) : ViewMo
     }
     fun acknowledgeSave(result: NativeSaveCompletion) {
         if (completedSave !== result) return
-        val message = if (result.document != null) "Document saved" else "Image saved"
+        val message = when (kind) {
+            "document" -> "Document saved"
+            "recovery" -> "Recovery copy saved"
+            else -> "Image saved"
+        }
         clearSave(); this.message = message
     }
     fun failSave(message: String) { clearSave(); this.message = message }
@@ -180,6 +196,7 @@ class MainActivity : ComponentActivity() {
                 NativeEditorScreen(engine, delivery.busy || delivery.pendingPath != null, delivery.opening,
                     onOpenDocument = ::launchOpenDocument,
                     onSaveDocument = ::saveDocument,
+                    onSaveRecovery = { delivery.saveRecovery(it, applicationContext) },
                     onExport = ::export)
             }
         }

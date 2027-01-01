@@ -823,20 +823,24 @@ class Studio(Adw.ApplicationWindow):
         dialog.present()
 
     def keep_refused_recovery(self, message):
-        """
-        The canvas would not open the document recovered from the last session, for example
-        because it has more layers than the editor supports. The next edit saves the new, empty
-        document over that snapshot. Move it beside the new one first, replacing an older kept
-        copy, and say where it is.
-        """
+        """Keep drafts and metadata intact and offer the underlying project for the web editor."""
+        if not self.snapshot_path.exists():
+            return message
         refused = self.snapshot_path.with_name(self.snapshot_path.stem + "-refused.json")
+        if refused.exists() or refused.with_suffix(".wordwarp").exists():
+            refused = refused.with_name(f"{refused.stem}-{uuid.uuid4()}.json")
         try:
-            if self.snapshot_path.exists():
-                os.replace(self.snapshot_path, refused)
-                return message + "\n\nYour unsaved document was not opened. It was kept as " + str(refused) + "."
-        except OSError:
-            pass
-        return message
+            os.replace(self.snapshot_path, refused)
+        except OSError as error:
+            return message + "\nCould not move the recovery file. " + str(error)
+        message += "\n\nYour unsaved document was not opened. It was kept as " + str(refused) + "."
+        project = refused.with_suffix(".wordwarp")
+        try:
+            document = read_document(refused)["document"]
+            atomic_write(project, json.dumps(document, ensure_ascii=False, allow_nan=False).encode())
+        except (OSError, ValueError, KeyError) as error:
+            return message + "\nCould not extract the project. " + str(error)
+        return message + "\nTry opening " + str(project) + " in the web editor."
 
     def persist(self):
         self.recovery_timer = 0

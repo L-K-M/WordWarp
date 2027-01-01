@@ -234,7 +234,10 @@ class RecoveryTests(unittest.TestCase):
         # Nothing is left to restore, and the snapshot cannot be written over any more: it moved.
         self.assertIsNone(self.host.pending_recovery)
         self.assertFalse(self.host.snapshot_path.exists())
+        self.assertEqual(refused.read_text(), "an older refused document")
+        refused, = refused.parent.glob(refused.stem + "-*.json")
         self.assertEqual(refused.read_bytes(), original)
+        self.assertEqual(read_document(refused.with_suffix(".wordwarp")), DOCUMENT)
         message = self.host.refused()
         self.assertTrue(message.startswith(REFUSED))
         self.assertIn("It was kept as " + str(refused) + ".", message)
