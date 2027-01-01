@@ -17,7 +17,7 @@ npm run build:android
 The build script requires Java 17 and an Android SDK with platform 37.0 and build
 tools 37.0.0. It discovers the usual macOS SDK location; elsewhere set
 `ANDROID_HOME`. The checksum-verified Gradle 9.9.4 wrapper downloads the pinned
-AGP 9.5.3, Kotlin 2.4.21 and AndroidX dependencies on its first run.
+AGP 9.5.3, Kotlin 2.5.0 and AndroidX dependencies on its first run.
 
 Output: `artifacts/native/WordWarp-android-debug.apk`. This is a debug-signed
 preview for local installation; it has no production signing key. Copy the APK
