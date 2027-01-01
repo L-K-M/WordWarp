@@ -86,4 +86,48 @@ describe('document store history', () => {
     expect(store.getState().document.elements[0]!.transform.y).toBe(315);
     expect(store.getState().past).toHaveLength(0);
   });
+
+  it.each([
+    ['edit', 'undo'],
+    ['gesture', 'undo'],
+    ['edit', 'redo'],
+    ['gesture', 'redo'],
+  ])('starts a separate %s after %s inside the merge window', (action, navigation) => {
+    let now = 1000;
+    const store = createDocumentStore(createFixture(), {
+      clock: () => now,
+      isoClock: () => new Date(now).toISOString(),
+    });
+    const move = (x: number) => {
+      if (action === 'gesture') store.getState().beginTransaction('Move', 'move:element-1');
+      store.getState().updateDocument('Move', (draft) => {
+        draft.elements[0]!.transform.x = x;
+      }, 'move:element-1');
+      if (action === 'gesture') store.getState().commitTransaction();
+    };
+
+    move(650);
+    now += 100;
+    if (navigation === 'undo') {
+      store.getState().updateDocument('Rename', (draft) => { draft.name = 'Changed'; });
+      store.getState().undo();
+    } else {
+      store.getState().undo();
+      store.getState().redo();
+    }
+    const branchPoint = store.getState().document;
+
+    now += 100;
+    move(700);
+    now += 100;
+    move(720);
+    expect(store.getState().future).toHaveLength(0);
+    store.getState().undo();
+    expect(store.getState().document).toEqual(branchPoint);
+    store.getState().undo();
+    expect(store.getState().document.elements[0]!.transform.x).toBe(600);
+    store.getState().redo();
+    store.getState().redo();
+    expect(store.getState().document.elements[0]!.transform.x).toBe(720);
+  });
 });
